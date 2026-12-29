@@ -1,0 +1,4 @@
+{"timestamp":"00:00:03.447","source":"Server","level":"WARN","message":"⚠ Slow filesystem detected. The benchmark took 239ms. If \\\\?\\C:\\Users\\sinthenkosim\\Music\\U-Bikes\\Bike-hire\\.next\\dev is a network drive, consider moving it to a local folder.\nSee more: https://nextjs.org/docs/app/guides/local-development"}
+{"timestamp":"00:00:04.325","source":"Server","level":"LOG","message":""}
+{"timestamp":"00:00:25.654","source":"Server","level":"LOG","message":"○ Compiling /apply ..."}
+{"timestamp":"00:00:40.773","source":"Browser","level":"INFO","message":"Download the React DevTools for a better development experience: https://react.dev/link/react-devtools"}

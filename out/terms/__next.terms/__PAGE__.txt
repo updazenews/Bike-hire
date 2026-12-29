@@ -1,0 +1,29 @@
+1:"$Sreact.fragment"
+2:"/_next/static/chunks/0p88qh3q6yt59.js"
+3:"/_next/static/chunks/2bfi85ypqeuxf.js"
+4:"/_next/static/chunks/0le9t54fb8ykx.js"
+5:I[53621,["$2","$3","$4"],"AuthProvider"]
+6:I[39756,["$2","$3","$4"],"default"]
+7:I[37457,["$2","$3","$4"],"default"]
+10:"ViewportBoundary"
+11:I[97367,["$2","$3","$4"],"$10"]
+12:"MetadataBoundary"
+13:I[97367,["$2","$3","$4"],"$12"]
+14:"$Sreact.suspense"
+:HL["/_next/static/chunks/36xw7lpp6d-g9.css","style"]
+9:X
+c:X
+c:C
+d:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","main",null,{"className":"auth-shell","children":["$","article",null,{"className":"policy-card","children":[["$","a",null,{"href":"../apply/","children":"← Back to application"}],["$","h1",null,{"children":"Rider application terms and conditions"}],["$","p",null,{"children":[["$","b",null,{"children":"Effective date:"}]," 29 December 2026"]}],["$","h2",null,{"children":"Application and verification"}],["$","p",null,{"children":"Applicants must provide accurate information and clear, certified documents where required. Updaze Mobility may verify identity, citizenship or permit status, licence validity, address and next of kin information. Applying does not guarantee approval or motorcycle availability."}],["$","h2",null,{"children":"Account and contact details"}],["$","p",null,{"children":"You are responsible for securing your email/password account and keeping your phone, email and address details current. Phone verification links a verified mobile number to your Firebase account."}],["$","h2",null,{"children":"Refundable security deposit"}],["$","p",null,{"children":"A R1 500 refundable security deposit is required through the designated payment gate. A payment submission or screenshot is not proof of received funds. The deposit is treated as received only after provider confirmation and authorised review. Refund timing, deductions, cancellation handling and payment fees must be stated in the signed rental agreement before payment is accepted."}],["$","h2",null,{"children":"Rental agreement"}],["$","p",null,{"children":"Rental rates, motorcycle handover, permitted use, maintenance responsibilities, late payment, damage, returns, termination and any deductions will be governed by a separate rental agreement provided before a rental starts. No rental is active until approved and confirmed by Updaze Mobility."}],["$","h2",null,{"children":"Privacy"}],["$","p",null,{"children":["Personal information is handled under the ",["$","a",null,{"href":"../privacy/","children":"privacy policy and POPIA notice"}],". You may contact Updaze Mobility to ask about your information or this application."]}],["$","p",null,{"children":"These application terms require legal review and must be aligned with the final rental agreement and payment provider rules before launch."}]]}]}],null,"$Le"]}],"p":"$@f","v":null,"s":"$9"}}]]
+a:[["children",{"s":"terms","h":96,"d":{"r":["$","$1","c",{"children":[null,["$","$L6",null,{"parallelRouterKey":"children","template":["$","$L7",null,{}]}]]}],"p":"$@b","v":"$c","s":"$9"},"c":"$Qd"}]]
+0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/36xw7lpp6d-g9.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/0p88qh3q6yt59.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/2bfi85ypqeuxf.js","async":true}],["$","script","script-2",{"src":"/_next/static/chunks/0le9t54fb8ykx.js","async":true}]],["$","html",null,{"lang":"en-ZA","children":["$","body",null,{"children":["$","$L5",null,{"children":["$","$L6",null,{"parallelRouterKey":"children","template":["$","$L7",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]}]}]]}],"p":"$@8","v":null,"s":"$9"},"c":"$Qa"},"h":{"r":["$","$1","h",{"children":[null,["$","$L11",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L13",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$14",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Terms and Conditions | Updaze Mobility"}],["$","meta","1",{"name":"description","content":"Motorcycle rental, rider and financial management for Updaze Mobility."}]]}]}],null]}],null]}],"p":"$@15","v":null,"s":"$9"}},"u":"$@16","b":"9fJFHfSwaH1YuMiittYbV"}
+17:I[97367,["$2","$3","$4"],"OutletBoundary"]
+e:["$","$L17",null,{"children":["$","$14",null,{"name":"Next.MetadataOutlet","children":"$@18"}]}]
+9:300
+18:null
+16:true
+9:C
+b:"$undefined"
+8:"$undefined"
+15:"$undefined"
+f:"$undefined"

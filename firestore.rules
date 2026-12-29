@@ -1,0 +1,196 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasProfile() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+
+    function role() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return hasProfile() && role() == 'partner_admin';
+    }
+
+    function isFinance() {
+      return hasProfile() && role() == 'partner_finance';
+    }
+
+    function isPartner() {
+      return isAdmin() || isFinance();
+    }
+
+    function isRider() {
+      return hasProfile() && role() == 'rider';
+    }
+
+    match /profiles/{uid} {
+      // Users may read their own role. Partners may read profiles for administration.
+      allow get: if signedIn() && (request.auth.uid == uid || isPartner());
+      allow list: if isPartner();
+      // Bootstrap the first admin document through Firebase Console. Thereafter only admins write profiles.
+      allow create: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'rider'
+        && request.resource.data.applicationStatus == 'pending_review'
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.keys().hasOnly(['fullName', 'role', 'applicationStatus', 'createdAt'])
+        && request.resource.data.createdAt is timestamp);
+      allow update, delete: if isAdmin();
+    }
+
+    match /motorcycles/{motorcycleId} {
+      allow get: if isPartner()
+        || (isRider() && resource.data.reservedForUid == request.auth.uid);
+      allow list: if isPartner();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isRider()
+          && resource.data.reservedForUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'reservedForUid', 'reservedRentalId', 'updatedAt'])
+          && !('reservedForUid' in request.resource.data)
+          && !('reservedRentalId' in request.resource.data)
+          && ((request.resource.data.status == 'rented'
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.riderUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.status == 'active'
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'accepted')
+            || (request.resource.data.status == 'available'
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.riderUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.status == 'cancelled'
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'declined')));
+    }
+
+    match /riders/{riderId} {
+      allow get: if isAdmin()
+        || (signedIn() && request.auth.uid == riderId)
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow list: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (signedIn() && request.auth.uid == riderId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'application_pending'
+        && request.resource.data.fullName is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.depositStatus == 'pending'
+        && request.resource.data.depositReference is string
+        && request.resource.data.keys().hasOnly(['userId', 'fullName', 'email', 'phone', 'dateOfBirth', 'citizenship', 'residentialAddress', 'city', 'nextOfKinName', 'nextOfKinRelationship', 'nextOfKinPhone', 'status', 'depositStatus', 'depositReference', 'applicationSubmittedAt', 'privacyAcceptedAt', 'termsAcceptedAt'])
+        && request.resource.data.applicationSubmittedAt is timestamp
+        && request.resource.data.privacyAcceptedAt is timestamp
+        && request.resource.data.termsAcceptedAt is timestamp);
+      allow update, delete: if isAdmin();
+    }
+
+    match /rentals/{rentalId} {
+      allow read: if isPartner()
+        || (signedIn() && resource.data.riderUid == request.auth.uid);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isRider()
+          && resource.data.riderUid == request.auth.uid
+          && resource.data.status == 'pending_acceptance'
+          && resource.data.agreementStatus == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'agreementStatus', 'acceptedByUid', 'signedName', 'agreementAcceptedAt', 'declinedByUid', 'agreementDeclinedAt', 'updatedAt'])
+          && ((request.resource.data.status == 'active'
+              && request.resource.data.agreementStatus == 'accepted'
+              && request.resource.data.acceptedByUid == request.auth.uid
+              && request.resource.data.signedName == get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.fullName
+              && request.resource.data.agreementAcceptedAt is timestamp
+              && getAfter(/databases/$(database)/documents/motorcycles/$(resource.data.motorcycleId)).data.status == 'rented')
+            || (request.resource.data.status == 'cancelled'
+              && request.resource.data.agreementStatus == 'declined'
+              && request.resource.data.declinedByUid == request.auth.uid
+              && request.resource.data.agreementDeclinedAt is timestamp
+              && getAfter(/databases/$(database)/documents/motorcycles/$(resource.data.motorcycleId)).data.status == 'available')));
+    }
+
+    match /maintenanceRecords/{recordId} {
+      allow read: if isPartner();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /documents/{documentId} {
+      allow get: if isAdmin()
+        || (signedIn() && (documentId.matches('^' + request.auth.uid + '_.*')
+          || resource.data.userUid == request.auth.uid));
+      allow list: if isAdmin()
+        || (signedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isAdmin()
+        || (signedIn() && request.resource.data.userUid == request.auth.uid
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.provider == 'google_drive'
+          && request.resource.data.keys().hasOnly(['userUid', 'createdBy', 'provider', 'name', 'documentType', 'driveFileId', 'driveUrl', 'contentType', 'size', 'createdAt'])
+          && request.resource.data.driveFileId is string
+          && request.resource.data.driveUrl is string
+          && request.resource.data.contentType in ['application/pdf', 'image/jpeg', 'image/png']
+          && request.resource.data.size <= 10 * 1024 * 1024
+          && request.resource.data.createdAt is timestamp);
+      allow update, delete: if isAdmin();
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isPartner()
+        || (signedIn() && resource.data.riderUid == request.auth.uid);
+
+      // All claims start pending. A rider can only create a claim linked to their UID.
+      // Partners may create business transactions; only admins can confirm/reject them.
+      allow create: if hasProfile()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.kind in ['income', 'expense', 'funding_repayment']
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.description is string
+        && request.resource.data.category is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && !('confirmedAt' in request.resource.data)
+        && !('confirmedBy' in request.resource.data)
+        && ((isRider() && request.resource.data.riderUid == request.auth.uid)
+          || (isPartner()
+            && (!('riderUid' in request.resource.data)
+              || request.resource.data.riderUid is string)));
+
+      allow update: if isAdmin()
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['confirmed', 'rejected']
+        && request.resource.data.confirmedBy == request.auth.uid
+        && request.resource.data.confirmedAt is timestamp
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'confirmedAt', 'confirmedBy']);
+      allow delete: if isAdmin();
+    }
+
+    match /fundingAgreements/{agreementId} {
+      allow read: if isPartner();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /fundingRepayments/{repaymentId} {
+      allow read: if isPartner();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /businessSettings/{settingsId} {
+      allow read: if isPartner();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isPartner();
+      allow create: if isPartner() && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // No access unless a collection above grants it.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
