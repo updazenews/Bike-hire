@@ -14,8 +14,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role;
     }
 
+    function isSuperAdmin() {
+      return hasProfile() && role() == 'super_admin';
+    }
+
     function isAdmin() {
-      return hasProfile() && role() == 'partner_admin';
+      return hasProfile() && role() in ['partner_admin', 'super_admin'];
     }
 
     function isFinance() {
@@ -76,16 +80,27 @@ service cloud.firestore {
     match /profiles/{uid} {
       // Users may read their own role. Partners may read profiles for administration.
       allow get: if signedIn() && (request.auth.uid == uid || isPartner() || hasPermission('users.read'));
-      allow list: if isPartner() || hasPermission('users.read');
+      allow list: if isPartner() || hasPermission('users.read') || hasPermission('hr.read') || hasPermission('hr.write');
       // Bootstrap the first admin document through Firebase Console. Thereafter only admins write profiles.
-      allow create: if isAdmin() || (signedIn() && request.auth.uid == uid
+      allow create: if isSuperAdmin() || (hasProfile() && role() == 'partner_admin' && request.resource.data.role in ['staff', 'rider', 'partner_finance']) || (signedIn() && request.auth.uid == uid
         && request.resource.data.role == 'rider'
         && request.resource.data.applicationStatus == 'pending_review'
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() > 0
         && request.resource.data.keys().hasOnly(['fullName', 'role', 'applicationStatus', 'createdAt'])
         && request.resource.data.createdAt is timestamp);
-      allow update, delete: if isAdmin();
+      allow update: if isSuperAdmin()
+        || (role() == 'partner_admin'
+          && resource.data.role != 'super_admin'
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'email', 'jobTitle', 'permissions', 'updatedBy', 'updatedAt']))
+        || (hasPermission('hr.write')
+          && resource.data.role == 'staff'
+          && request.resource.data.role == 'staff'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'jobTitle', 'updatedBy', 'updatedAt'])
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt is timestamp);
+      allow delete: if isSuperAdmin() || (isAdmin() && resource.data.role != 'super_admin');
     }
 
     match /motorcycles/{motorcycleId} {
@@ -110,10 +125,10 @@ service cloud.firestore {
     }
 
     match /riders/{riderId} {
-      allow get: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write')
+      allow get: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write') || hasPermission('hr.read') || hasPermission('hr.write')
         || (signedIn() && request.auth.uid == riderId)
         || (signedIn() && resource.data.userId == request.auth.uid);
-      allow list: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write')
+      allow list: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write') || hasPermission('hr.read') || hasPermission('hr.write')
         || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if canWriteModule('riders.write') || (signedIn() && request.auth.uid == riderId
         && request.resource.data.userId == request.auth.uid
@@ -195,6 +210,11 @@ service cloud.firestore {
         && request.resource.data.category is string
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt is timestamp
+        && (!('transactionDate' in request.resource.data) || (request.resource.data.transactionDate is string && request.resource.data.transactionDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && (!('counterparty' in request.resource.data) || (request.resource.data.counterparty is string && request.resource.data.counterparty.size() <= 160))
+        && (!('sourceDocumentNumber' in request.resource.data) || (request.resource.data.sourceDocumentNumber is string && request.resource.data.sourceDocumentNumber.size() <= 100))
+        && (!('vatAmount' in request.resource.data) || (request.resource.data.vatAmount is number && request.resource.data.vatAmount >= 0 && request.resource.data.vatAmount <= request.resource.data.amount))
+        && (!('vatEvidence' in request.resource.data) || request.resource.data.vatEvidence in ['not_recorded', 'tax_invoice_received', 'no_tax_invoice', 'not_applicable', 'needs_review'])
         && (!('comments' in request.resource.data)
           || (request.resource.data.comments is string && request.resource.data.comments.size() <= 2000))
         && !('confirmedAt' in request.resource.data)
@@ -357,6 +377,110 @@ service cloud.firestore {
         && resource.data.riderUid == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['driveFileId', 'driveUrl', 'pdfName', 'pdfSavedAt']);
       allow delete: if isAdmin();
+    }
+
+    match /expenseCategories/{categoryId} {
+      allow read: if isPartner() || hasPermission('expenses.read') || hasPermission('expenses.write');
+      allow create, update, delete: if canWriteModule('expenses.write')
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.taxTreatment in ['business_expense', 'capital_asset', 'partly_deductible', 'non_deductible', 'input_vat', 'no_vat', 'needs_review'];
+    }
+
+    match /recurringExpenses/{scheduleId} {
+      allow read: if isPartner() || hasPermission('expenses.read') || hasPermission('expenses.write');
+      allow create: if canWriteModule('expenses.write')
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.categoryId is string
+        && request.resource.data.categoryName is string
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.frequency in ['daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'annually']
+        && request.resource.data.nextDueDate is string
+        && request.resource.data.nextDueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.status in ['active', 'paused']
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update: if canWriteModule('expenses.write')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['description', 'categoryId', 'categoryName', 'amount', 'frequency', 'nextDueDate', 'status', 'updatedBy', 'updatedAt'])
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.frequency in ['daily', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'annually']
+        && request.resource.data.nextDueDate is string
+        && request.resource.data.nextDueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.status in ['active', 'paused'];
+      allow delete: if canWriteModule('expenses.write');
+    }
+
+    match /employees/{employeeId} {
+      allow get, list: if isSuperAdmin() || hasPermission('hr.read') || hasPermission('hr.write') || hasPermission('payroll.read') || hasPermission('payroll.write')
+        || (signedIn() && resource.data.userUid == request.auth.uid);
+      allow create, update: if isSuperAdmin() || hasPermission('hr.write');
+      allow delete: if isSuperAdmin();
+    }
+
+    match /leaveRequests/{requestId} {
+      allow get, list: if isSuperAdmin() || hasPermission('hr.read') || hasPermission('hr.write')
+        || (signedIn() && resource.data.employeeUid == request.auth.uid);
+      allow create: if hasProfile()
+        && role() in ['staff', 'partner_admin', 'partner_finance', 'super_admin']
+        && request.resource.data.employeeUid == request.auth.uid
+        && request.resource.data.employeeName is string
+        && request.resource.data.leaveType in ['annual', 'sick', 'family_responsibility', 'unpaid', 'other']
+        && request.resource.data.startDate is string
+        && request.resource.data.endDate is string
+        && request.resource.data.endDate >= request.resource.data.startDate
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 2000
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isSuperAdmin() || hasPermission('hr.write')
+        || (signedIn() && resource.data.employeeUid == request.auth.uid
+          && resource.data.status == 'pending'
+          && request.resource.data.status == 'withdrawn'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
+      allow delete: if isSuperAdmin() || hasPermission('hr.write');
+    }
+
+    match /payrollRecords/{payrollId} {
+      allow get, list: if isSuperAdmin() || hasPermission('payroll.read') || hasPermission('payroll.write')
+        || (signedIn() && resource.data.employeeUid == request.auth.uid);
+      allow create: if (isSuperAdmin() || hasPermission('payroll.write'))
+        && request.resource.data.employeeRecordId is string
+        && request.resource.data.employeeName is string
+        && request.resource.data.workerType in ['employee', 'contractor']
+        && request.resource.data.payPeriod.matches('^\\d{4}-\\d{2}$')
+        && request.resource.data.payDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.gross is number && request.resource.data.gross >= 0
+        && request.resource.data.paye is number && request.resource.data.paye >= 0
+        && request.resource.data.employeeUif is number && request.resource.data.employeeUif >= 0
+        && request.resource.data.employerUif is number && request.resource.data.employerUif >= 0
+        && request.resource.data.sdl is number && request.resource.data.sdl >= 0
+        && request.resource.data.otherDeductions is number && request.resource.data.otherDeductions >= 0
+        && request.resource.data.netPay is number && request.resource.data.netPay >= 0
+        && request.resource.data.status == 'draft'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update: if (isSuperAdmin() || hasPermission('payroll.write'))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'paidBy', 'paidAt', 'updatedAt'])
+        && ((request.resource.data.status == 'approved' && resource.data.status == 'draft')
+          || (request.resource.data.status == 'paid' && resource.data.status == 'approved'));
+      allow delete: if isSuperAdmin();
+    }
+
+    match /companyDocuments/{documentId} {
+      allow get, list: if isSuperAdmin() || hasPermission('companyDocs.read') || hasPermission('companyDocs.write');
+      allow create: if (isSuperAdmin() || hasPermission('companyDocs.write'))
+        && request.resource.data.ownerType == 'company'
+        && request.resource.data.provider == 'google_drive'
+        && request.resource.data.name is string
+        && request.resource.data.documentType is string
+        && request.resource.data.driveFileId is string
+        && request.resource.data.driveUrl is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if isSuperAdmin() || hasPermission('companyDocs.write');
     }
 
     match /auditLogs/{logId} {

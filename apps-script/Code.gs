@@ -2,7 +2,7 @@
  * Updaze Mobility private Drive upload and email notification endpoint.
  * Deploy as a web app that executes as the managed Workspace account.
  */
-const UPLOAD_TYPES = new Set(['identity', 'passport', 'licence', 'address', 'kinIdentity', 'kinAddress', 'registration', 'insurance', 'proof_of_ownership', 'purchase_invoice', 'roadworthy', 'other', 'other_vehicle']);
+const UPLOAD_TYPES = new Set(['identity', 'passport', 'licence', 'address', 'kinIdentity', 'kinAddress', 'registration', 'insurance', 'proof_of_ownership', 'purchase_invoice', 'roadworthy', 'other', 'other_vehicle', 'company_registration', 'tax_clearance', 'vat_certificate', 'lease', 'policy', 'board_minutes', 'other_company']);
 const MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -23,7 +23,7 @@ function doPost(event) {
     const documentType = String(params.documentType || '');
     const mimeType = String(params.mimeType || '');
     const base64 = String(params.fileBase64 || '');
-    if (!token || !/^[A-Za-z0-9_-]{20,128}$/.test(ownerUid)) throw new Error('Invalid request.');
+    if (!token || (ownerType === 'company' ? ownerUid !== 'company' : !/^[A-Za-z0-9_-]{20,128}$/.test(ownerUid))) throw new Error('Invalid request.');
     if (!UPLOAD_TYPES.has(documentType) || !MIME_TYPES.has(mimeType)) throw new Error('Unsupported document type.');
     if (!base64 || base64.length > Math.ceil(MAX_BYTES * 4 / 3) + 8) throw new Error('File exceeds 10 MB.');
 
@@ -40,7 +40,7 @@ function doPost(event) {
     const blob = Utilities.newBlob(bytes, mimeType, safeName);
     const rootId = getRequiredProperty('DRIVE_FOLDER_ID');
     const root = DriveApp.getFolderById(rootId);
-    const folderName = ownerType === 'motorcycle' ? `bike-${ownerUid}` : ownerUid;
+    const folderName = ownerType === 'motorcycle' ? `bike-${ownerUid}` : ownerType === 'company' ? 'company' : ownerUid;
     const folders = root.getFoldersByName(folderName);
     const applicantFolder = folders.hasNext() ? folders.next() : root.createFolder(folderName);
     const file = applicantFolder.createFile(blob);
@@ -89,7 +89,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
   const sender = getRequiredProperty('SENDER_EMAIL').toLowerCase();
   const replyTo = 'info@updaze.co.za';
   const aliases = GmailApp.getAliases().map(address => address.toLowerCase());
-  if (!aliases.includes(sender)) throw new Error('Configure the sender address as a Gmail â€œSend mail asâ€ alias for the Apps Script account.');
+  if (!aliases.includes(sender)) throw new Error('Configure the sender address as a Gmail “Send mail as” alias for the Apps Script account.');
   const cache = CacheService.getScriptCache();
   let recipients;
   let subject;
@@ -153,8 +153,14 @@ function authorizeUpload(actorUid, ownerUid, ownerType) {
   const actor = readFirestoreDocument('profiles', actorUid);
   if (!actor) throw new Error('A rider profile is required before uploading.');
   const role = actor.role && actor.role.stringValue;
+  if (ownerType === 'company') {
+    const values = actor.permissions && actor.permissions.arrayValue && actor.permissions.arrayValue.values || [];
+    const permissions = values.map(value => value.stringValue || '');
+    if (role !== 'super_admin' && !(role === 'staff' && permissions.includes('companyDocs.write'))) throw new Error('Only an authorised company document administrator can upload company documents.');
+    return;
+  }
   if (ownerType === 'motorcycle') {
-    if (role !== 'partner_admin') throw new Error('Only a partner administrator can upload motorcycle documents.');
+    if (role !== 'partner_admin' && role !== 'super_admin') throw new Error('Only a partner administrator can upload motorcycle documents.');
     if (!readFirestoreDocument('motorcycles', ownerUid)) throw new Error('Motorcycle record not found.');
     return;
   }
@@ -251,14 +257,14 @@ function handleInvoicePdf(params, requestId) {
       .amount{text-align:right;white-space:nowrap}.total{font-size:17pt;color:#142B3B;font-weight:bold;text-align:right;padding:17px 11px}
       .late{color:#B14B36}.notice{margin-top:26px;padding:15px;background:#FFF7E8;border-left:4px solid #F5A623;line-height:1.55}
       footer{position:fixed;bottom:0;left:0;right:0;border-top:1px solid #DCE3E3;padding-top:10px;color:#68767B;font-size:8pt}
-      </style></head><body><header><div class="brand">UPDAZE<small>MOBILITY</small></div><div class="tag">RENT <b>â€¢</b> RIDE <b>â€¢</b> DELIVER</div></header>
+      </style></head><body><header><div class="brand">UPDAZE<small>MOBILITY</small></div><div class="tag">RENT <b>•</b> RIDE <b>•</b> DELIVER</div></header>
       <h1>INVOICE</h1><div class="number">${escapeHtml(invoiceNumber)}</div>
       <div class="meta"><div><span class="label">INVOICE DATE</span><b>${escapeHtml(fieldString(invoice, 'issueDate'))}</b></div><div><span class="label">DUE DATE</span><b>${escapeHtml(dueDate)} at 20:00 (South Africa time)</b></div><div><span class="label">STATUS</span><b>${invoicePaid ? 'PAID' : lateDays ? 'OVERDUE' : 'DUE'}</b></div></div>
       <div class="card"><span class="label">BILL TO</span><b>${escapeHtml(fieldString(invoice, 'riderName') || actor.email || 'Rider')}</b></div>
-      <table><thead><tr><th>Description</th><th class="amount">Amount (ZAR)</th></tr></thead><tbody><tr><td>${escapeHtml(fieldString(invoice, 'description'))}</td><td class="amount">R ${amount.toFixed(2)}</td></tr>${shownLateFee ? `<tr><td class="late">Late fee${invoicePaid ? '' : ` (${lateDays} day${lateDays === 1 ? '' : 's'} Ã— R50)`}</td><td class="amount late">R ${shownLateFee.toFixed(2)}</td></tr>` : ''}</tbody></table>
+      <table><thead><tr><th>Description</th><th class="amount">Amount (ZAR)</th></tr></thead><tbody><tr><td>${escapeHtml(fieldString(invoice, 'description'))}</td><td class="amount">R ${amount.toFixed(2)}</td></tr>${shownLateFee ? `<tr><td class="late">Late fee${invoicePaid ? '' : ` (${lateDays} day${lateDays === 1 ? '' : 's'} × R50)`}</td><td class="amount late">R ${shownLateFee.toFixed(2)}</td></tr>` : ''}</tbody></table>
       <div class="total">TOTAL ${invoicePaid ? 'PAID' : 'DUE'}: R ${(invoicePaid ? fieldNumber(invoice, 'paidAmount') : amount + lateFee).toFixed(2)}</div>
       <div class="notice">Payment is due by Wednesday at 20:00 South African time. A late fee of R50 per started day applies after the due time unless a payment arrangement has been recorded by Updaze Mobility.${arrangementUntil ? ` Current arrangement through ${escapeHtml(arrangementUntil)}.` : ''}${invoicePaid ? ' This invoice has been marked paid by Updaze Mobility.' : ''}</div>
-      <footer>UPDAZE MOBILITY Â· Your Ride. Our Mobility. Â· info@updaze.co.za</footer></body></html>`;
+      <footer>UPDAZE MOBILITY · Your Ride. Our Mobility. · info@updaze.co.za</footer></body></html>`;
     const blob = HtmlService.createHtmlOutput(html).getBlob().getAs(MimeType.PDF).setName(fileName);
     const file = folder.createFile(blob);
     file.setDescription(`Updaze Mobility invoice ${invoiceNumber} for rider ${riderUid}`);

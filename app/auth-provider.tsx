@@ -5,7 +5,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { createContext, useContext, useEffect, useState } from "react";
 import { auth, db, firebaseConfigured } from "@/lib/firebase/client";
 
-type AppRole = "partner_admin" | "partner_finance" | "rider" | "staff";
+type AppRole = "super_admin" | "partner_admin" | "partner_finance" | "rider" | "staff";
 type AuthState = { user: User | null; role: AppRole | null; profileName: string | null; profileTitle: string | null; permissions: string[]; loading: boolean; profileIssue: "missing" | "invalid" | "unavailable" | null; profileError: string | null };
 const emptyAuthState: AuthState = { user: null, role: null, profileName: null, profileTitle: null, permissions: [], loading: true, profileIssue: null, profileError: null };
 const AuthContext = createContext<AuthState>(emptyAuthState);
@@ -24,7 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const name = typeof data.fullName === "string" ? data.fullName : null;
         const title = typeof data.jobTitle === "string" ? data.jobTitle : null;
         const permissions = Array.isArray(data.permissions) ? data.permissions.filter((permission): permission is string => typeof permission === "string") : [];
-        const role = candidate === "partner_admin" || candidate === "partner_finance" || candidate === "rider" || candidate === "staff" ? candidate as AppRole : null;
+        const role = candidate === "super_admin" || candidate === "partner_admin" || candidate === "partner_finance" || candidate === "rider" || candidate === "staff" ? candidate as AppRole : null;
         setState({ user, role, profileName: name, profileTitle: title, permissions, loading: false, profileIssue: role ? null : "invalid", profileError: null });
       } catch (error) {
         const profileError = error && typeof error === "object" && "code" in error

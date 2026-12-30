@@ -11,7 +11,7 @@ function encodeBase64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
-export async function uploadPrivateDriveFile({ endpoint, token, ownerUid, ownerType = "rider", documentType, file }: { endpoint: string; token: string; ownerUid: string; ownerType?: "rider" | "motorcycle"; documentType: string; file: File }): Promise<DriveUploadResult> {
+export async function uploadPrivateDriveFile({ endpoint, token, ownerUid, ownerType = "rider", documentType, file }: { endpoint: string; token: string; ownerUid: string; ownerType?: "rider" | "motorcycle" | "company"; documentType: string; file: File }): Promise<DriveUploadResult> {
   const requestId = crypto.randomUUID();
   const bytes = new Uint8Array(await file.arrayBuffer());
   const fileBase64 = encodeBase64(bytes);
