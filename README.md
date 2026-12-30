@@ -1,6 +1,5 @@
 # Updaze Mobility
 
-<<<<<<< HEAD
 Static Next.js motorcycle rental and fleet portal for South Africa. The frontend can be hosted on GitHub Pages. Firebase Authentication and Firestore provide identity and structured data; a Google Apps Script web app saves protected documents to Drive.
 
 ## Local setup
@@ -51,38 +50,3 @@ Privacy and application terms are available at `/privacy/` and `/terms/`. These 
 6. Set repository variable `NEXT_PUBLIC_DRIVE_UPLOAD_ENDPOINT` in GitHub Settings → Secrets and variables → Actions → Variables. For local runs, put the same `/exec` URL in `.env.local`. Rebuild/redeploy GitHub Pages after setting it.
 
 The Apps Script endpoint stores files privately in rider UID or `bike-{motorcycle document ID}` subfolders under the destination folder. Re-deploy the Apps Script web app whenever `apps-script/Code.gs` changes so bike uploads accept `ownerType=motorcycle` requests. Drive access is inherited from the parent folder. Test first with non-sensitive sample files and verify access as an authorised partner before accepting identity documents. The uploaded OAuth client secret is not used by this design; revoke it because it was exposed. Apps Script quotas and Google account sharing policies still apply.
-=======
-Static motorcycle rental and fleet management portal for Updaze Mobility, South Africa.
-
-## Architecture
-- Static React + Vite single-page application hosted on GitHub Pages.
-- Firebase Authentication for sign-in.
-- Cloud Firestore for application records.
-- Firebase Storage for agreements, payment proofs and rider/motorcycle documents (Storage rules still need to be added).
-- GitHub Actions builds and deploys the site to GitHub Pages.
-
-## Local development
-1. Install Node.js 20 or newer.
-2. Run `npm install`.
-3. Copy `.env.example` to `.env.local` and add Firebase web app configuration.
-4. Run `npm run dev`.
-
-## GitHub Pages setup
-1. In repository Settings → Pages, choose **GitHub Actions** as the deployment source.
-2. Add the six `VITE_FIREBASE_*` values from `.env.example` as Actions secrets.
-3. Push to `main`; the workflow builds and deploys the static site.
-
-Vite embeds `VITE_*` values in the public browser bundle. Firebase web configuration is public client configuration, not a server secret. Never place service-account credentials or private keys in these variables. Protect all data using Firebase Authentication and strict Security Rules.
-
-## Financial rules
-- Default weekly rental: R600.
-- Partner 1 motorcycle acquisition funding is a separate 12-month partnership liability.
-- Reimbursable amount = purchase price + approved acquisition costs.
-- Exclude learner's licence, motorcycle licence, practical tests and training.
-- Monthly repayment = approved reimbursable amount / 12.
-- Distributable profit = rental income actually received - operating expenses - scheduled funding repayment - agreed reserves.
-- Partner allocations default to 50% / 50%.
-
-## Status
-The static site foundation, Firebase SDK initialisation, initial Firestore rules and GitHub Pages workflow are being established. Authentication UI, complete CRUD, Storage rules/uploads, rental and arrears workflows, audit logging, reports and automated tests must be completed before live use.
->>>>>>> 9f6f7e80adcfc3ac3f1c7e4b6786183fce5eb58c
