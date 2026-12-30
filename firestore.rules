@@ -30,10 +30,25 @@ service cloud.firestore {
       return hasProfile() && role() == 'rider';
     }
 
+    function hasPermission(permission) {
+      return hasProfile()
+        && role() == 'staff'
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('permissions', []) is list
+        && permission in get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('permissions', []);
+    }
+
+    function canReadModule(readPermission, writePermission) {
+      return isPartner() || hasPermission(readPermission) || hasPermission(writePermission);
+    }
+
+    function canWriteModule(writePermission) {
+      return isAdmin() || hasPermission(writePermission);
+    }
+
     match /profiles/{uid} {
       // Users may read their own role. Partners may read profiles for administration.
-      allow get: if signedIn() && (request.auth.uid == uid || isPartner());
-      allow list: if isPartner();
+      allow get: if signedIn() && (request.auth.uid == uid || isPartner() || hasPermission('users.read'));
+      allow list: if isPartner() || hasPermission('users.read');
       // Bootstrap the first admin document through Firebase Console. Thereafter only admins write profiles.
       allow create: if isAdmin() || (signedIn() && request.auth.uid == uid
         && request.resource.data.role == 'rider'
@@ -46,11 +61,11 @@ service cloud.firestore {
     }
 
     match /motorcycles/{motorcycleId} {
-      allow get: if isPartner()
+      allow get: if canReadModule('motorcycles.read', 'motorcycles.write')
         || (isRider() && resource.data.reservedForUid == request.auth.uid);
-      allow list: if isPartner();
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin()
+      allow list: if canReadModule('motorcycles.read', 'motorcycles.write');
+      allow create, delete: if canWriteModule('motorcycles.write');
+      allow update: if canWriteModule('motorcycles.write')
         || (isRider()
           && resource.data.reservedForUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
@@ -68,12 +83,12 @@ service cloud.firestore {
     }
 
     match /riders/{riderId} {
-      allow get: if isAdmin()
+      allow get: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write')
         || (signedIn() && request.auth.uid == riderId)
         || (signedIn() && resource.data.userId == request.auth.uid);
-      allow list: if isAdmin()
+      allow list: if isAdmin() || hasPermission('riders.read') || hasPermission('riders.write')
         || (signedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isAdmin() || (signedIn() && request.auth.uid == riderId
+      allow create: if canWriteModule('riders.write') || (signedIn() && request.auth.uid == riderId
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'application_pending'
         && request.resource.data.fullName is string
@@ -84,14 +99,14 @@ service cloud.firestore {
         && request.resource.data.applicationSubmittedAt is timestamp
         && request.resource.data.privacyAcceptedAt is timestamp
         && request.resource.data.termsAcceptedAt is timestamp);
-      allow update, delete: if isAdmin();
+      allow update, delete: if canWriteModule('riders.write');
     }
 
     match /rentals/{rentalId} {
-      allow read: if isPartner()
+      allow read: if canReadModule('rentals.read', 'rentals.write')
         || (signedIn() && resource.data.riderUid == request.auth.uid);
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin()
+      allow create, delete: if canWriteModule('rentals.write');
+      allow update: if canWriteModule('rentals.write')
         || (isRider()
           && resource.data.riderUid == request.auth.uid
           && resource.data.status == 'pending_acceptance'
@@ -112,8 +127,8 @@ service cloud.firestore {
     }
 
     match /maintenanceRecords/{recordId} {
-      allow read: if isPartner();
-      allow create, update, delete: if isAdmin();
+      allow read: if canReadModule('maintenance.read', 'maintenance.write');
+      allow create, update, delete: if canWriteModule('maintenance.write');
     }
 
     match /documents/{documentId} {
@@ -137,7 +152,10 @@ service cloud.firestore {
 
     match /transactions/{transactionId} {
       allow read: if isPartner()
-        || (signedIn() && resource.data.riderUid == request.auth.uid);
+        || (signedIn() && resource.data.riderUid == request.auth.uid)
+        || (resource.data.kind == 'income' && (hasPermission('payments.read') || hasPermission('payments.write')))
+        || (resource.data.kind == 'expense' && (hasPermission('expenses.read') || hasPermission('expenses.write')))
+        || (resource.data.kind == 'funding_repayment' && (hasPermission('funding.read') || hasPermission('funding.write')));
 
       // All claims start pending. A rider can only create a claim linked to their UID.
       // Partners may create business transactions; only admins can confirm/reject them.
@@ -150,10 +168,32 @@ service cloud.firestore {
         && request.resource.data.category is string
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt is timestamp
+        && (!('comments' in request.resource.data)
+          || (request.resource.data.comments is string && request.resource.data.comments.size() <= 2000))
         && !('confirmedAt' in request.resource.data)
         && !('confirmedBy' in request.resource.data)
-        && ((isRider() && request.resource.data.riderUid == request.auth.uid)
-          || (isPartner()
+        && (!('linkedEntityType' in request.resource.data)
+          || request.resource.data.linkedEntityType in ['general', 'motorcycle', 'rider', 'user'])
+        && (!('linkedEntityType' in request.resource.data)
+          || (request.resource.data.linkedEntityType == 'general'
+            && !('linkedEntityId' in request.resource.data)
+            && !('linkedEntityName' in request.resource.data)
+            && request.resource.data.comments is string
+            && request.resource.data.comments.size() > 0)
+          || (request.resource.data.linkedEntityType in ['motorcycle', 'rider', 'user']
+            && request.resource.data.linkedEntityId is string
+            && request.resource.data.linkedEntityName is string
+            && (request.resource.data.linkedEntityType != 'rider'
+              || request.resource.data.riderUid == request.resource.data.linkedEntityId)))
+        && ((isRider()
+            && request.resource.data.riderUid == request.auth.uid
+            && (!('linkedEntityType' in request.resource.data)
+              || (request.resource.data.linkedEntityType == 'rider'
+                && request.resource.data.linkedEntityId == request.auth.uid)))
+          || ((isPartner()
+              || (request.resource.data.kind == 'income' && hasPermission('payments.write'))
+              || (request.resource.data.kind == 'expense' && hasPermission('expenses.write'))
+              || (request.resource.data.kind == 'funding_repayment' && hasPermission('funding.write')))
             && (!('riderUid' in request.resource.data)
               || request.resource.data.riderUid is string)));
 
@@ -168,23 +208,51 @@ service cloud.firestore {
     }
 
     match /fundingAgreements/{agreementId} {
-      allow read: if isPartner();
-      allow create, update, delete: if isAdmin();
+      allow read: if canReadModule('funding.read', 'funding.write');
+      allow create, update, delete: if canWriteModule('funding.write');
     }
 
     match /fundingRepayments/{repaymentId} {
-      allow read: if isPartner();
-      allow create, update, delete: if isAdmin();
+      allow read: if canReadModule('funding.read', 'funding.write');
+      allow create, update, delete: if canWriteModule('funding.write');
+    }
+
+    match /dueTasks/{taskId} {
+      allow read: if canReadModule('dueTasks.read', 'dueTasks.write');
+      allow create: if canWriteModule('dueTasks.write')
+        && request.resource.data.keys().hasOnly(['title', 'description', 'dueDate', 'status', 'linkType', 'linkedEntityId', 'linkedEntityName', 'createdBy', 'createdAt'])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.description is string
+        && request.resource.data.dueDate is string
+        && request.resource.data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.status == 'open'
+        && request.resource.data.linkType in ['general', 'motorcycle', 'rider', 'user']
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && ((request.resource.data.linkType == 'general'
+            && !('linkedEntityId' in request.resource.data)
+            && !('linkedEntityName' in request.resource.data))
+          || (request.resource.data.linkType in ['motorcycle', 'rider', 'user']
+            && request.resource.data.linkedEntityId is string
+            && request.resource.data.linkedEntityName is string));
+      allow update: if canWriteModule('dueTasks.write')
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'completed'
+        && request.resource.data.completedBy == request.auth.uid
+        && request.resource.data.completedAt is timestamp
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedBy', 'completedAt']);
+      allow delete: if canWriteModule('dueTasks.write');
     }
 
     match /businessSettings/{settingsId} {
-      allow read: if isPartner();
-      allow create, update, delete: if isAdmin();
+      allow read: if canReadModule('settings.read', 'settings.write');
+      allow create, update, delete: if canWriteModule('settings.write');
     }
 
     match /auditLogs/{logId} {
-      allow read: if isPartner();
-      allow create: if isPartner() && request.resource.data.actorUid == request.auth.uid;
+      allow read: if isPartner() || hasPermission('audit.read');
+      allow create: if (isPartner() || hasPermission('audit.write')) && request.resource.data.actorUid == request.auth.uid;
       allow update, delete: if false;
     }
 

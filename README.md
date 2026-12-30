@@ -16,7 +16,7 @@ In repository Settings → Pages, select GitHub Actions. The workflow deploys th
 Firebase Web config values are public client settings. Never place service-account credentials in the frontend. Firestore rules provide data access control; the Apps Script upload endpoint validates Firebase ID tokens and the rider/admin profile before writing to Drive.
 
 ## Data and access
-Collections: `profiles`, `motorcycles`, `riders`, `rentals`, `transactions`, `fundingAgreements`, `fundingRepayments`, `maintenanceRecords`, `documents`, `businessSettings`, and `auditLogs`. Riders query only documents linked to their Firebase UID. Partner finance has business and transaction access; partner admins manage records and confirm transactions.
+Collections: `profiles`, `motorcycles`, `riders`, `rentals`, `transactions`, `fundingAgreements`, `fundingRepayments`, `maintenanceRecords`, `dueTasks`, `documents`, `businessSettings`, and `auditLogs`. Riders query only documents linked to their Firebase UID. Partner finance has business and transaction access; partner admins manage records and confirm transactions. Payments and expenses can carry a motorcycle, rider, or user link; general entries remain available. The Due tasks view includes automatic 60-day expiry reminders plus saved tasks.
 
 Transaction submissions remain pending until an admin confirms or rejects them. Financial calculations include confirmed income and expenses, this month's scheduled funding repayment, configured reserves, and configured partner shares. Partner 1 acquisition reimbursement is purchase price plus approved acquisition costs; the separate excluded personal-cost field is not included in that amount.
 
@@ -26,6 +26,7 @@ Application and document uploads are sent to a private Google Drive folder by a 
 - `npm test` runs the pure financial calculation tests.
 - `npm run lint` checks source lint rules.
 - `npm run build` builds the static export.
+- Deploy updated Firestore rules with `firebase deploy --only firestore:rules` before using linked transaction fields or saved due tasks.
 
 ## Production readiness
 CRUD screens are wired for fleet, riders, rentals, transactions, funding schedules, maintenance records, business settings, reports, and protected document uploads. Production release still requires Firebase Emulator permission tests, end-to-end tests against a staging Firebase project, POPIA/privacy and retention review, deployment of the current rules, and operational services for recurring weekly billing, arrears reminders, document malware scanning, and audit events that cannot be client-forged. The GitHub Pages app is static and has no trusted server process; do not treat the present build as fully production-ready until those items are implemented and verified.

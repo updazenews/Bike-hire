@@ -11,6 +11,7 @@ const config = {
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
+export const firebaseConfig = config;
 
 const requiredConfig = [config.apiKey, config.authDomain, config.projectId, config.messagingSenderId, config.appId];
 export const firebaseConfigured = requiredConfig.every(Boolean);
