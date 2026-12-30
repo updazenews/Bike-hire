@@ -15,6 +15,7 @@ function doPost(event) {
   try {
     if (!/^[a-f0-9-]{36}$/i.test(requestId)) throw new Error('Invalid request.');
     const params = event.parameter || {};
+    if (params.action === 'invoice_pdf') return handleInvoicePdf(params, requestId);
     if (params.action === 'email_notification') return handleEmailNotification(params, requestId);
     const token = String(params.idToken || '');
     const ownerUid = String(params.ownerUid || '');
@@ -46,7 +47,7 @@ function doPost(event) {
     console.log(`Drive upload ${requestId}: file created.`);
     file.setDescription(`Updaze Mobility ${ownerType} document: ${documentType}`);
 
-    return response({ requestId, ok: true, driveFileId: file.getId(), driveUrl: file.getUrl(), name: safeName, contentType: mimeType, size: bytes.length });
+    return response({ requestId, ok: true, driveFileId: file.getId(), driveUrl: 'https://drive.google.com/uc?export=download&id=' + file.getId(), name: safeName, contentType: mimeType, size: bytes.length });
   } catch (error) {
     console.error(error);
     return response({ requestId, ok: false, error: error instanceof Error ? error.message : 'Upload failed.' });
@@ -88,7 +89,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
   const sender = getRequiredProperty('SENDER_EMAIL').toLowerCase();
   const replyTo = 'info@updaze.co.za';
   const aliases = GmailApp.getAliases().map(address => address.toLowerCase());
-  if (!aliases.includes(sender)) throw new Error('Configure the sender address as a Gmail “Send mail as” alias for the Apps Script account.');
+  if (!aliases.includes(sender)) throw new Error('Configure the sender address as a Gmail â€œSend mail asâ€ alias for the Apps Script account.');
   const cache = CacheService.getScriptCache();
   let recipients;
   let subject;
@@ -195,4 +196,90 @@ function response(data, messageType) {
   const safe = JSON.stringify({ type, ...data });
   return HtmlService.createHtmlOutput(`<script>window.top.postMessage(${safe}, '*');</script>`)
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function handleInvoicePdf(params, requestId) {
+  try {
+    const actor = verifyFirebaseToken(String(params.idToken || ''));
+    const invoiceId = String(params.invoiceId || '');
+    if (!/^[A-Za-z0-9_-]{1,180}$/.test(invoiceId)) throw new Error('Invalid invoice reference.');
+    const profile = readFirestoreDocument('profiles', actor.uid);
+    const invoice = readFirestoreDocument('invoices', invoiceId);
+    if (!profile || !invoice) throw new Error('Invoice or workspace profile not found.');
+    const actorRole = fieldString(profile, 'role');
+    const riderUid = fieldString(invoice, 'riderUid');
+    if (actorRole !== 'partner_admin' && !(actorRole === 'rider' && riderUid === actor.uid)) throw new Error('You are not allowed to generate this invoice PDF.');
+    const invoiceNumber = fieldString(invoice, 'invoiceNumber');
+    if (!/^[A-Z0-9-]{8,64}$/.test(invoiceNumber)) throw new Error('Invoice number is invalid.');
+
+    const amount = fieldNumber(invoice, 'amount');
+    if (!(amount > 0)) throw new Error('Invoice amount is invalid.');
+    const root = DriveApp.getFolderById(getRequiredProperty('DRIVE_FOLDER_ID'));
+    const folders = root.getFoldersByName('invoices');
+    const folder = folders.hasNext() ? folders.next() : root.createFolder('invoices');
+    const fileName = `${invoiceNumber}.pdf`;
+    const existing = folder.getFilesByName(fileName);
+    const invoicePaid = fieldString(invoice, 'status') === 'paid';
+    if (existing.hasNext()) {
+      const saved = existing.next();
+      if (!invoicePaid) {
+        if (actorRole === 'rider' && actor.email) saved.addViewer(actor.email);
+        return response({ requestId, ok: true, invoiceNumber, driveFileId: saved.getId(), driveUrl: 'https://drive.google.com/uc?export=download&id=' + saved.getId(), name: fileName }, 'updaze-invoice-pdf');
+      }
+      saved.setTrashed(true);
+    }
+
+    const dueDate = fieldString(invoice, 'dueDate');
+    const arrangementUntil = fieldString(invoice, 'arrangementUntil');
+    const dueAt = new Date(`${dueDate}T20:00:00+02:00`);
+    if (!dueDate || Number.isNaN(dueAt.getTime())) throw new Error('Invoice due date is invalid.');
+    const arrangementAt = arrangementUntil ? new Date(`${arrangementUntil}T20:00:00+02:00`) : null;
+    const effectiveDeadline = arrangementAt && arrangementAt > dueAt ? arrangementAt : dueAt;
+    const lateDays = Date.now() > effectiveDeadline.getTime() ? Math.ceil((Date.now() - effectiveDeadline.getTime()) / 86400000) : 0;
+    const lateFee = fieldNumber(invoice, 'lateFeePerDay') * lateDays;
+    const paidLateFee = invoicePaid ? Math.max(0, fieldNumber(invoice, 'paidAmount') - amount) : 0;
+    const shownLateFee = invoicePaid ? paidLateFee : lateFee;
+    const html = `<html><head><meta charset="utf-8"><style>
+      @page{size:A4;margin:18mm}body{font:11pt Arial,sans-serif;color:#263238;margin:0}
+      header{display:flex;justify-content:space-between;align-items:center;border-bottom:5px solid #12B8A6;padding:0 0 16px}
+      .brand{font-size:20pt;font-weight:800;color:#142B3B;letter-spacing:1px}.brand small{display:block;color:#12B8A6;font-size:9pt;letter-spacing:5px;margin-top:4px}
+      .tag{font-size:9pt;letter-spacing:2px;color:#142B3B}.tag b{color:#F5A623}
+      h1{font-size:23pt;color:#142B3B;margin:30px 0 8px}.number{font-size:11pt;color:#0D8278;font-weight:bold}
+      .meta{display:flex;gap:28px;margin:25px 0}.card{background:#F5F7F6;border-left:4px solid #12B8A6;padding:14px 17px;margin:16px 0}
+      .card b,.meta b{display:block;color:#142B3B;margin-bottom:5px}.label{color:#68767B;font-size:9pt}
+      table{width:100%;border-collapse:collapse;margin-top:22px}th{background:#142B3B;color:#fff;text-align:left;padding:11px}td{padding:12px 11px;border-bottom:1px solid #DCE3E3}
+      .amount{text-align:right;white-space:nowrap}.total{font-size:17pt;color:#142B3B;font-weight:bold;text-align:right;padding:17px 11px}
+      .late{color:#B14B36}.notice{margin-top:26px;padding:15px;background:#FFF7E8;border-left:4px solid #F5A623;line-height:1.55}
+      footer{position:fixed;bottom:0;left:0;right:0;border-top:1px solid #DCE3E3;padding-top:10px;color:#68767B;font-size:8pt}
+      </style></head><body><header><div class="brand">UPDAZE<small>MOBILITY</small></div><div class="tag">RENT <b>â€¢</b> RIDE <b>â€¢</b> DELIVER</div></header>
+      <h1>INVOICE</h1><div class="number">${escapeHtml(invoiceNumber)}</div>
+      <div class="meta"><div><span class="label">INVOICE DATE</span><b>${escapeHtml(fieldString(invoice, 'issueDate'))}</b></div><div><span class="label">DUE DATE</span><b>${escapeHtml(dueDate)} at 20:00 (South Africa time)</b></div><div><span class="label">STATUS</span><b>${invoicePaid ? 'PAID' : lateDays ? 'OVERDUE' : 'DUE'}</b></div></div>
+      <div class="card"><span class="label">BILL TO</span><b>${escapeHtml(fieldString(invoice, 'riderName') || actor.email || 'Rider')}</b></div>
+      <table><thead><tr><th>Description</th><th class="amount">Amount (ZAR)</th></tr></thead><tbody><tr><td>${escapeHtml(fieldString(invoice, 'description'))}</td><td class="amount">R ${amount.toFixed(2)}</td></tr>${shownLateFee ? `<tr><td class="late">Late fee${invoicePaid ? '' : ` (${lateDays} day${lateDays === 1 ? '' : 's'} Ã— R50)`}</td><td class="amount late">R ${shownLateFee.toFixed(2)}</td></tr>` : ''}</tbody></table>
+      <div class="total">TOTAL ${invoicePaid ? 'PAID' : 'DUE'}: R ${(invoicePaid ? fieldNumber(invoice, 'paidAmount') : amount + lateFee).toFixed(2)}</div>
+      <div class="notice">Payment is due by Wednesday at 20:00 South African time. A late fee of R50 per started day applies after the due time unless a payment arrangement has been recorded by Updaze Mobility.${arrangementUntil ? ` Current arrangement through ${escapeHtml(arrangementUntil)}.` : ''}${invoicePaid ? ' This invoice has been marked paid by Updaze Mobility.' : ''}</div>
+      <footer>UPDAZE MOBILITY Â· Your Ride. Our Mobility. Â· info@updaze.co.za</footer></body></html>`;
+    const blob = HtmlService.createHtmlOutput(html).getBlob().getAs(MimeType.PDF).setName(fileName);
+    const file = folder.createFile(blob);
+    file.setDescription(`Updaze Mobility invoice ${invoiceNumber} for rider ${riderUid}`);
+    const riderProfile = readFirestoreDocument('profiles', riderUid);
+    const riderEmail = riderProfile && fieldString(riderProfile, 'email');
+    if (riderEmail) file.addViewer(riderEmail);
+    return response({ requestId, ok: true, invoiceNumber, driveFileId: file.getId(), driveUrl: 'https://drive.google.com/uc?export=download&id=' + file.getId(), name: fileName }, 'updaze-invoice-pdf');
+  } catch (error) {
+    console.error(error);
+    return response({ requestId, ok: false, error: error instanceof Error ? error.message : 'Invoice PDF generation failed.' }, 'updaze-invoice-pdf');
+  }
+}
+
+function fieldNumber(fields, name) {
+  const value = fields && fields[name];
+  if (!value) return 0;
+  if (typeof value.doubleValue === 'number') return value.doubleValue;
+  if (typeof value.integerValue === 'string' || typeof value.integerValue === 'number') return Number(value.integerValue);
+  return 0;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 }

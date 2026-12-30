@@ -1,4 +1,4 @@
-﻿rules_version = '2';
+rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -30,6 +30,17 @@ service cloud.firestore {
       return hasProfile() && role() == 'rider';
     }
 
+    function riderOwnsReservedMotorcycle(motorcycleId) {
+      return isRider()
+        && resource.data.reservedForUid == request.auth.uid
+        && resource.data.reservedRentalId is string
+        && exists(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId))
+        && get(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.riderUid == request.auth.uid
+        && get(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.motorcycleId == motorcycleId
+        && get(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.status == 'pending_acceptance'
+        && get(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'pending';
+    }
+
     function hasPermission(permission) {
       return hasProfile()
         && role() == 'staff'
@@ -43,6 +54,23 @@ service cloud.firestore {
 
     function canWriteModule(writePermission) {
       return isAdmin() || hasPermission(writePermission);
+    }
+
+    function invoiceReceiptCreate(transactionId) {
+      return isAdmin()
+        && request.resource.data.status == 'confirmed'
+        && request.resource.data.kind == 'income'
+        && request.resource.data.invoiceId is string
+        && existsAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId))
+        && getAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.status == 'paid'
+        && getAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.paidByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.receiptTransactionId == transactionId
+        && request.resource.data.amount == getAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.paidAmount
+        && request.resource.data.riderUid == getAfter(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.riderUid
+        && request.resource.data.confirmedBy == request.auth.uid
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.confirmedAt is timestamp
+        && request.resource.data.createdAt is timestamp;
     }
 
     match /profiles/{uid} {
@@ -62,12 +90,11 @@ service cloud.firestore {
 
     match /motorcycles/{motorcycleId} {
       allow get: if canReadModule('motorcycles.read', 'motorcycles.write')
-        || (isRider() && resource.data.reservedForUid == request.auth.uid);
+        || riderOwnsReservedMotorcycle(motorcycleId);
       allow list: if canReadModule('motorcycles.read', 'motorcycles.write');
       allow create, delete: if canWriteModule('motorcycles.write');
       allow update: if canWriteModule('motorcycles.write')
-        || (isRider()
-          && resource.data.reservedForUid == request.auth.uid
+        || (riderOwnsReservedMotorcycle(motorcycleId)
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['status', 'reservedForUid', 'reservedRentalId', 'updatedAt'])
           && !('reservedForUid' in request.resource.data)
@@ -159,7 +186,7 @@ service cloud.firestore {
 
       // All claims start pending. A rider can only create a claim linked to their UID.
       // Partners may create business transactions; only admins can confirm/reject them.
-      allow create: if hasProfile()
+      allow create: if invoiceReceiptCreate(transactionId) || (hasProfile()
         && request.resource.data.status == 'pending'
         && request.resource.data.kind in ['income', 'expense', 'funding_repayment']
         && request.resource.data.amount is number
@@ -195,7 +222,7 @@ service cloud.firestore {
               || (request.resource.data.kind == 'expense' && hasPermission('expenses.write'))
               || (request.resource.data.kind == 'funding_repayment' && hasPermission('funding.write')))
             && (!('riderUid' in request.resource.data)
-              || request.resource.data.riderUid is string)));
+              || request.resource.data.riderUid is string))));
 
       allow update: if isAdmin()
         && resource.data.status == 'pending'
@@ -248,6 +275,88 @@ service cloud.firestore {
     match /businessSettings/{settingsId} {
       allow read: if canReadModule('settings.read', 'settings.write');
       allow create, update, delete: if canWriteModule('settings.write');
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin()
+        || isFinance()
+        || hasPermission('invoices.read')
+        || hasPermission('invoices.write')
+        || (isRider() && resource.data.riderUid == request.auth.uid);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['invoiceNumber', 'kind', 'riderUid', 'riderId', 'riderName', 'rentalId', 'description', 'amount', 'issueDate', 'dueDate', 'dueAt', 'dueTime', 'lateFeePerDay', 'arrangementUntil', 'status', 'createdBy', 'createdAt'])
+        && request.resource.data.kind in ['rental_weekly', 'traffic_fine', 'other_charge']
+        && request.resource.data.invoiceNumber is string
+        && request.resource.data.invoiceNumber.matches('^UPD-INV-[0-9]{8}-[A-Z0-9]{6}$')
+        && request.resource.data.riderUid is string
+        && request.resource.data.riderId is string
+        && get(/databases/$(database)/documents/profiles/$(request.resource.data.riderUid)).data.role == 'rider'
+        && get(/databases/$(database)/documents/riders/$(request.resource.data.riderId)).data.userId == request.resource.data.riderUid
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.dueDate is string
+        && request.resource.data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.dueAt is timestamp
+        && request.resource.data.dueTime == '20:00'
+        && request.resource.data.lateFeePerDay == 50
+        && request.resource.data.status == 'due'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && ((request.resource.data.kind == 'rental_weekly'
+            && request.resource.data.rentalId is string
+            && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.agreementStatus == 'accepted'
+            && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.acceptedByUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderUid == request.auth.uid
+            && request.resource.data.riderUid == request.auth.uid
+            && request.resource.data.amount == getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.weeklyRate
+            && invoiceId == 'rent-' + request.resource.data.rentalId + '-' + request.resource.data.dueDate)
+          || (request.resource.data.kind in ['traffic_fine', 'other_charge'] && isAdmin()));
+      allow create: if isRider()
+        && request.resource.data.keys().hasOnly(['invoiceNumber', 'kind', 'riderUid', 'riderId', 'riderName', 'rentalId', 'description', 'amount', 'issueDate', 'dueDate', 'dueAt', 'dueTime', 'lateFeePerDay', 'status', 'createdBy', 'createdAt'])
+        && request.resource.data.kind == 'rental_weekly'
+        && request.resource.data.invoiceNumber is string
+        && request.resource.data.invoiceNumber.matches('^UPD-INV-[0-9]{8}-[A-Z0-9]{6}$')
+        && request.resource.data.riderUid == request.auth.uid
+        && request.resource.data.rentalId is string
+        && request.resource.data.riderId is string
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.status == 'active'
+        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.agreementStatus == 'accepted'
+        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.acceptedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderUid == request.auth.uid
+        && request.resource.data.amount == getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.weeklyRate
+        && request.resource.data.dueDate is string
+        && request.resource.data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && request.resource.data.dueAt is timestamp
+        && request.resource.data.dueTime == '20:00'
+        && request.resource.data.lateFeePerDay == 50
+        && invoiceId == 'rent-' + request.resource.data.rentalId + '-' + request.resource.data.dueDate
+        && request.resource.data.status == 'due'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isAdmin()
+        && ((resource.data.status == 'due'
+            && request.resource.data.status == 'paid'
+            && request.resource.data.paidByUid == request.auth.uid
+            && request.resource.data.paidAt is timestamp
+            && request.resource.data.paidAmount is number
+            && request.resource.data.paidAmount >= resource.data.amount
+            && request.resource.data.receiptTransactionId is string
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paidByUid', 'paidAt', 'paidAmount', 'receiptTransactionId']))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['arrangementUntil', 'arrangementByUid', 'arrangementRecordedAt'])
+            && request.resource.data.arrangementUntil is string
+            && request.resource.data.arrangementUntil.matches('^\\d{4}-\\d{2}-\\d{2}$')
+            && request.resource.data.arrangementByUid == request.auth.uid
+            && request.resource.data.arrangementRecordedAt is timestamp)
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['driveFileId', 'driveUrl', 'pdfName', 'pdfSavedAt']));
+      allow update: if isRider()
+        && resource.data.riderUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['driveFileId', 'driveUrl', 'pdfName', 'pdfSavedAt']);
+      allow delete: if isAdmin();
     }
 
     match /auditLogs/{logId} {
