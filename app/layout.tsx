@@ -3,8 +3,8 @@ import "./globals.css";
 import { AuthProvider } from "./auth-provider";
 
 export const metadata: Metadata = {
-  title: "Updaze Mobility | Fleet & Rental Management",
-  description: "Motorcycle rental, rider and financial management for Updaze Mobility.",
+  title: "Updaze Mobility | Motorcycle Rentals for Riders",
+  description: "Motorcycle rentals and rider support from Updaze Mobility in South Africa.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

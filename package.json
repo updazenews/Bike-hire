@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "export": "next build",
-    "start": "npx serve out",
+    "start": "npm run build && npx serve out",
     "lint": "eslint .",
     "test": "tsc lib/finance.ts --module commonjs --target ES2022 --outDir .test-build --strict --skipLibCheck && node --test tests/*.test.cjs"
   },
