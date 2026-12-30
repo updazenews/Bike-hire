@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, type UserCredential } from "firebase/auth";
 import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from "firebase/firestore";
 import { auth, db, firebaseConfigured } from "@/lib/firebase/client";
 import { DRIVE_UPLOAD_ENDPOINT, uploadPrivateDriveFile, type DriveUploadResult } from "@/lib/drive-upload";
+import { sendEmailNotification } from "@/lib/drive-notifications";
 
 type Applicant = { fullName: string; dateOfBirth: string; citizen: "yes" | "no"; email: string; password: string; phone: string; address: string; city: string; nextName: string; nextRelationship: string; nextPhone: string };
 type RequiredDocument = { key: string; title: string; help: string; required: boolean };
@@ -96,7 +97,11 @@ export default function ApplyPage() {
         await setDoc(doc(db, "documents", `${uid}_${item.key}`), { userUid: uid, createdBy: uid, provider: "google_drive", driveFileId: uploaded.driveFileId, driveUrl: uploaded.driveUrl, name: uploaded.name, documentType: item.key, contentType: uploaded.contentType, size: uploaded.size, createdAt: serverTimestamp() });
         setUploadedDocs(current => ({ ...current, [item.key]: uploaded }));
       }
+      let notificationNote = "";
+      try { await sendEmailNotification({ token: await auth.currentUser.getIdToken(), event: "application_submitted", entityId: uid }); }
+      catch { notificationNote = " The application was saved, but the confirmation email could not be sent."; }
       setStep(5);
+      if (notificationNote) setError(notificationNote.trim());
       if (depositUrl) { const target = new URL(depositUrl); target.searchParams.set("amount", "1500.00"); target.searchParams.set("currency", "ZAR"); target.searchParams.set("reference", depositReference); window.location.assign(target.toString()); }
     } catch (e) { setError(e instanceof Error ? e.message : "Could not submit your application."); }
     finally { setBusy(false); }

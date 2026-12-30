@@ -16,10 +16,24 @@ export default function LoginForm({ nextPath, error }: { nextPath: string; error
     setMessage("");
     try {
       if (!auth) throw new Error("Firebase is not configured.");
-      await signInWithEmailAndPassword(auth, email, password);
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       window.location.assign(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}${nextPath}`);
-    } catch {
-      setMessage("Unable to sign in. Check your details or Firebase configuration.");
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "unknown-error";
+      const messages: Record<string, string> = {
+        "auth/invalid-credential": "Email or password was not accepted. Check the email and password, or finish creating the rider account from the application page.",
+        "auth/invalid-login-credentials": "Email or password was not accepted. Check the email and password, or finish creating the rider account from the application page.",
+        "auth/user-not-found": "No Firebase account was found for this email. Create your rider account through the application page first.",
+        "auth/wrong-password": "The password is incorrect. Check it and try again, or reset the password in Firebase Authentication.",
+        "auth/invalid-email": "Enter a valid email address.",
+        "auth/user-disabled": "This account is disabled. Contact Updaze Mobility for help.",
+        "auth/too-many-requests": "Too many sign-in attempts. Wait a few minutes and try again.",
+        "auth/operation-not-allowed": "Email and password sign-in is disabled. Enable it in Firebase Console > Authentication > Sign-in method.",
+        "auth/unauthorized-domain": "This site is not authorized by Firebase. Add its hostname in Firebase Console > Authentication > Settings > Authorized domains.",
+        "auth/invalid-api-key": "The Firebase API key in the deployed site is invalid. Check the GitHub Actions Firebase secrets and redeploy.",
+        "auth/network-request-failed": "Firebase could not be reached. Check your connection and try again.",
+      };
+      setMessage(messages[code] ?? `Sign-in failed (${code}). Check the Firebase Authentication setup and try again.`);
       setBusy(false);
     }
   }

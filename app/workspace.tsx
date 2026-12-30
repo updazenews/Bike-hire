@@ -8,6 +8,7 @@ import { signOut } from "firebase/auth";
 import { auth, db, storage } from "@/lib/firebase/client";
 import { useAuth } from "./auth-provider";
 import { DRIVE_UPLOAD_ENDPOINT, uploadPrivateDriveFile } from "@/lib/drive-upload";
+import { sendEmailNotification } from "@/lib/drive-notifications";
 import { DEFAULT_WEEKLY_RENTAL, distributableProfit, fundingRepaymentSchedule, monthlyFundingRepayment, reimbursableAcquisitionAmount, zar } from "@/lib/finance";
 
 type Role = "partner_admin" | "partner_finance" | "rider";
@@ -168,7 +169,12 @@ export default function Workspace() {
         else await setDoc(target, { ...data, createdBy: currentUser.uid, createdAt: serverTimestamp() });
       } else if (editing) await updateDoc(target, { ...data, updatedAt: serverTimestamp() });
       else await setDoc(target, { ...data, createdBy: currentUser.uid, createdAt: serverTimestamp() });
-      await log(editing ? "update" : "create", spec.collection, target.id); setFormOpen(false); setEditing(null); setToast(`${spec.title} saved.`);
+      let notificationNote = "";
+      if (spec.collection === "rentals" && String(data.status ?? editing?.status ?? "pending_acceptance") === "pending_acceptance") {
+        try { await sendEmailNotification({ token: await currentUser.getIdToken(), event: "rental_agreement_created", entityId: target.id }); }
+        catch { notificationNote = " Agreement saved, but the rider email could not be sent."; }
+      }
+      await log(editing ? "update" : "create", spec.collection, target.id); setFormOpen(false); setEditing(null); setToast(`${spec.title} saved.${notificationNote}`);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save record."); } finally { setBusy(false); }
   }
   async function remove(name: CollectionName, row: Row) {
@@ -273,7 +279,10 @@ export default function Workspace() {
         transaction.update(motorcycleRef, { status: accepted ? "rented" : "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
       });
       await log(accepted ? "accept_agreement" : "decline_agreement", "rentals", rental.id);
-      setAgreementToReview(null); setSignatureName(""); setToast(accepted ? "Agreement accepted. Rental is now active." : "Agreement declined. Rental was cancelled.");
+      let notificationNote = "";
+      try { await sendEmailNotification({ token: await currentUser.getIdToken(), event: accepted ? "rental_agreement_accepted" : "rental_agreement_declined", entityId: rental.id }); }
+      catch { notificationNote = " The partner email could not be sent."; }
+      setAgreementToReview(null); setSignatureName(""); setToast(`${accepted ? "Agreement accepted. Rental is now active." : "Agreement declined. Rental was cancelled."}${notificationNote}`);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save your agreement response."); }
     finally { setBusy(false); }
   }
