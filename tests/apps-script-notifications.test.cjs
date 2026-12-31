@@ -48,6 +48,9 @@ test("agreement-ready mail is sent from the configured alias to the rider", () =
   assert.equal(sent[0][3].from, "info@updaze.co.za");
   assert.equal(sent[0][3].name, "Updaze Mobility Team");
   assert.equal(sent[0][3].replyTo, "info@updaze.co.za");
+  assert.match(sent[0][3].htmlBody, /#142B3B/);
+  assert.match(sent[0][3].htmlBody, /updaze-primary-logo\.png/);
+  assert.match(sent[0][3].htmlBody, /Open Updaze Mobility/);
 });
 
 test("a rider cannot trigger the partner-only agreement-ready notification", () => {

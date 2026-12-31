@@ -139,9 +139,36 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
 
   const cacheKey = `mail:${eventType}:${entityId}`;
   if (cache.get(cacheKey)) return { alreadySent: true };
-  recipients.forEach(message => GmailApp.sendEmail(message.to, message.subject, message.body, { from: sender, name: 'Updaze Mobility Team', replyTo }));
+  recipients.forEach(message => GmailApp.sendEmail(message.to, message.subject, message.body, {
+    from: sender,
+    name: 'Updaze Mobility Team',
+    replyTo,
+    htmlBody: brandedEmailHtml(message.body, appUrl),
+  }));
   cache.put(cacheKey, new Date().toISOString(), 21600);
   return { sent: true };
+}
+
+function brandedEmailHtml(plainBody, appUrl) {
+  const logoUrl = `${appUrl}/brand/updaze-primary-logo.png`;
+  const escapedAppUrl = escapeHtml(appUrl);
+  const linkedBody = escapeHtml(plainBody)
+    .split(escapedAppUrl).join(`<a href="${escapedAppUrl}" style="color:#087F78;font-weight:700">Open Updaze Mobility</a>`)
+    .replace(/\n/g, '<br>');
+  return `<div style="margin:0;padding:28px 12px;background:#F5F7F6;font-family:Arial,Helvetica,sans-serif;color:#263238">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:620px;margin:0 auto;background:#FFFFFF;border:1px solid #DCE3E3;border-radius:12px;overflow:hidden">
+      <tr><td style="padding:22px 28px;background:#142B3B;border-bottom:5px solid #12B8A6;text-align:left">
+        <img src="${escapeHtml(logoUrl)}" alt="Updaze Mobility — Rent, Ride, Deliver" width="230" style="display:block;width:230px;max-width:100%;height:auto;border:0">
+      </td></tr>
+      <tr><td style="padding:30px 28px;font-size:15px;line-height:1.7">${linkedBody}</td></tr>
+      <tr><td style="padding:17px 28px;background:#F5F7F6;border-top:1px solid #DCE3E3;color:#142B3B;font-size:12px;line-height:1.6">
+        <strong style="letter-spacing:1px">UPDAZE MOBILITY</strong><br>
+        <span style="color:#087F78">Your Ride. Our Mobility.</span>
+        <span style="color:#F5A623"> &nbsp;•&nbsp; </span>
+        <a href="mailto:info@updaze.co.za" style="color:#142B3B">info@updaze.co.za</a>
+      </td></tr>
+    </table>
+  </div>`;
 }
 
 function fieldString(fields, name) {
@@ -195,6 +222,14 @@ function getRequiredProperty(name) {
   const value = PropertiesService.getScriptProperties().getProperty(name);
   if (!value) throw new Error(`Apps Script property ${name} is missing.`);
   return value;
+}
+
+/** Run once from the Apps Script editor after adding Gmail scopes to the manifest. */
+function authorizeGmailAliasAccess() {
+  const sender = getRequiredProperty('SENDER_EMAIL').toLowerCase();
+  const aliases = GmailApp.getAliases().map(address => address.toLowerCase());
+  if (!aliases.includes(sender)) throw new Error(`Configure and verify ${sender} under Gmail Settings > Accounts > Send mail as.`);
+  console.log(`Gmail alias access authorized for ${sender}.`);
 }
 
 function response(data, messageType) {
