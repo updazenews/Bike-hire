@@ -344,11 +344,12 @@ service cloud.firestore {
         && request.resource.data.riderId is string
         && request.resource.data.description is string
         && request.resource.data.description.size() > 0
-        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.status == 'active'
-        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.agreementStatus == 'accepted'
-        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.acceptedByUid == request.auth.uid
-        && getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderUid == request.auth.uid
-        && request.resource.data.amount == getAfter(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.weeklyRate
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.status == 'active'
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.agreementStatus == 'accepted'
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.acceptedByUid == request.auth.uid
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderUid == request.auth.uid
+        && request.resource.data.riderId == get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderId
+        && request.resource.data.amount == get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.weeklyRate
         && request.resource.data.dueDate is string
         && request.resource.data.dueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && request.resource.data.dueAt is timestamp

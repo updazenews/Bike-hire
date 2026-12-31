@@ -85,7 +85,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
   if (!profile) throw new Error('A signed-in workspace profile is required.');
   const actorRole = fieldString(profile, 'role');
   const partnerEmail = getRequiredProperty('NOTIFICATION_EMAIL');
-  const appUrl = getRequiredProperty('APP_BASE_URL').replace(/\/$/, '');
+  const appUrl = (PropertiesService.getScriptProperties().getProperty('APP_BASE_URL') || 'https://fleet.updaze.co.za').replace(/\/$/, '');
   const sender = getRequiredProperty('SENDER_EMAIL').toLowerCase();
   const replyTo = 'info@updaze.co.za';
   const aliases = GmailApp.getAliases().map(address => address.toLowerCase());

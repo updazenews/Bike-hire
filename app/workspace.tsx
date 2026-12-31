@@ -613,7 +613,7 @@ export default function Workspace() {
           try { await persistInvoicePdf(firstInvoiceId); }
           catch (e) { invoiceWarning = e instanceof Error ? ` Invoice created; saving its PDF to Drive failed: ${e.message}` : " Invoice created; saving its PDF to Drive failed. Retry from Invoices."; }
         } catch (e) {
-          invoiceWarning = e instanceof Error ? ` Agreement accepted, but its first invoice could not be created: ${e.message}` : " Agreement accepted, but its first invoice could not be created. Generate it from Invoices.";
+          invoiceWarning = e instanceof Error ? ` First invoice could not be created: ${e.message}` : " First invoice could not be created. Generate it from Invoices.";
         }
       }
       await log(accepted ? "accept_agreement" : "decline_agreement", "rentals", rental.id);
