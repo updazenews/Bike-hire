@@ -11,9 +11,13 @@ function notificationHarness({ docs, role, actorUid = "admin-uid" }) {
   const context = {
     console,
     readFirestoreDocument: (collection, id) => docs[`${collection}/${id}`] ?? null,
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: name => name === "APP_BASE_URL" ? "https://fleet.updaze.co.za" : null,
+      }),
+    },
     getRequiredProperty: name => ({
       NOTIFICATION_EMAIL: "partners@updaze.co.za",
-      APP_BASE_URL: "https://updazenews.github.io/Bike-hire/",
       SENDER_EMAIL: "info@updaze.co.za",
     })[name],
     GmailApp: {
@@ -27,7 +31,6 @@ function notificationHarness({ docs, role, actorUid = "admin-uid" }) {
   context.readFirestoreDocument = (collection, id) => docs[`${collection}/${id}`] ?? null;
   context.getRequiredProperty = name => ({
     NOTIFICATION_EMAIL: "partners@updaze.co.za",
-    APP_BASE_URL: "https://updazenews.github.io/Bike-hire/",
     SENDER_EMAIL: "info@updaze.co.za",
   })[name];
   return { context, sent };
