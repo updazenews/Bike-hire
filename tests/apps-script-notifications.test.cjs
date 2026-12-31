@@ -59,7 +59,7 @@ test("a rider cannot trigger the partner-only agreement-ready notification", () 
     "riders/rider-1": { fullName: { stringValue: "Rider One" }, email: { stringValue: "rider@example.com" } },
   };
   const { context, sent } = notificationHarness({ docs, role: "rider", actorUid: "rider-1" });
-  assert.throws(() => context.sendAuthorizedNotification("rider-1", "rental_agreement_created", "rental-1"), /partner administrator/);
+  assert.throws(() => context.sendAuthorizedNotification("rider-1", "rental_agreement_created", "rental-1"), /Only an administrator/);
   assert.equal(sent.length, 0);
 });
 
