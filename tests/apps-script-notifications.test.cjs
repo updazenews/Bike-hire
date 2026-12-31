@@ -14,10 +14,10 @@ function notificationHarness({ docs, role, actorUid = "admin-uid" }) {
     getRequiredProperty: name => ({
       NOTIFICATION_EMAIL: "partners@updaze.co.za",
       APP_BASE_URL: "https://updazenews.github.io/Bike-hire/",
-      SENDER_EMAIL: "no-reply@fleet.updaze.co.za",
+      SENDER_EMAIL: "info@updaze.co.za",
     })[name],
     GmailApp: {
-      getAliases: () => ["no-reply@fleet.updaze.co.za"],
+      getAliases: () => ["info@updaze.co.za"],
       sendEmail: (...args) => sent.push(args),
     },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key), put: (key, value) => cache.set(key, value) }) },
@@ -28,7 +28,7 @@ function notificationHarness({ docs, role, actorUid = "admin-uid" }) {
   context.getRequiredProperty = name => ({
     NOTIFICATION_EMAIL: "partners@updaze.co.za",
     APP_BASE_URL: "https://updazenews.github.io/Bike-hire/",
-    SENDER_EMAIL: "no-reply@fleet.updaze.co.za",
+    SENDER_EMAIL: "info@updaze.co.za",
   })[name];
   return { context, sent };
 }
@@ -42,7 +42,7 @@ test("agreement-ready mail is sent from the configured alias to the rider", () =
   context.sendAuthorizedNotification("admin-uid", "rental_agreement_created", "rental-1");
   assert.equal(sent.length, 1);
   assert.equal(sent[0][0], "rider@example.com");
-  assert.equal(sent[0][3].from, "no-reply@fleet.updaze.co.za");
+  assert.equal(sent[0][3].from, "info@updaze.co.za");
   assert.equal(sent[0][3].name, "Updaze Mobility Team");
   assert.equal(sent[0][3].replyTo, "info@updaze.co.za");
 });
