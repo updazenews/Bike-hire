@@ -5,7 +5,7 @@ import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
 import { deleteApp, initializeApp } from "firebase/app";
 import { createUserWithEmailAndPassword, deleteUser, getAuth, sendPasswordResetEmail } from "firebase/auth";
-import { addDoc, collection, deleteDoc, deleteField, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch, type DocumentData, type DocumentReference, type Query } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, deleteField, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch, type DocumentData, type Query } from "firebase/firestore";
 import { getDownloadURL, ref } from "firebase/storage";
 import { Activity, ArrowDownRight, ArrowUpRight, Archive, Bike, CalendarDays, CheckCircle2, CircleAlert, CircleDollarSign, Clock3, FileText, Gauge, KeyRound, LayoutDashboard, LogOut, Plus, Settings, Users, Wallet, Wrench, Menu, X, Download, Pencil, Trash2, ListTodo } from "lucide-react";
 import { signOut } from "firebase/auth";
@@ -585,6 +585,7 @@ export default function Workspace() {
     try {
       const rentalRef = doc(firestore, "rentals", rental.id);
       let firstInvoiceId: string | null = null;
+      let firstInvoice: Record<string, unknown> | null = null;
       await runTransaction(firestore, async transaction => {
         const liveRental = await transaction.get(rentalRef);
         if (!liveRental.exists()) throw new Error("This rental agreement is no longer available.");
@@ -594,24 +595,32 @@ export default function Workspace() {
         const motorcycle = await transaction.get(motorcycleRef);
         if (!motorcycle.exists() || motorcycle.data().reservedRentalId !== rental.id || motorcycle.data().reservedForUid !== currentUser.uid) throw new Error("The motorcycle reservation no longer matches this agreement.");
         const acceptedAt = Timestamp.now();
-        let firstInvoiceRef: DocumentReference<DocumentData> | null = null;
-        let firstInvoice: Record<string, unknown> | null = null;
         if (accepted) {
           const dueDate = nextWednesdayDate(acceptedAt.toDate());
           firstInvoiceId = rentalInvoiceId(rental.id, dueDate);
-          firstInvoiceRef = doc(firestore, "invoices", firstInvoiceId);
           firstInvoice = { invoiceNumber: createInvoiceNumber(dueDate), kind: "rental_weekly", riderUid: currentUser.uid, riderId: data.riderId, rentalId: rental.id, description: `Weekly motorcycle rental · ${text(data.motorcycleLabelSnapshot) || text(data.agreementReference)}`, amount: Number(data.weeklyRate), issueDate: joburgDate(acceptedAt.toDate()), dueDate, dueAt: Timestamp.fromDate(wednesdayDueAt(dueDate)), dueTime: "20:00", lateFeePerDay: 50, status: "due", createdBy: currentUser.uid, createdAt: acceptedAt };
         }
         transaction.update(rentalRef, accepted ? { status: "active", agreementStatus: "accepted", acceptedByUid: currentUser.uid, signedName, agreementAcceptedAt: acceptedAt, updatedAt: serverTimestamp() } : { status: "cancelled", agreementStatus: "declined", declinedByUid: currentUser.uid, agreementDeclinedAt: acceptedAt, updatedAt: serverTimestamp() });
         transaction.update(motorcycleRef, { status: accepted ? "rented" : "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
-        if (firstInvoiceRef && firstInvoice) transaction.set(firstInvoiceRef, firstInvoice);
       });
-      if (accepted && firstInvoiceId) void persistInvoicePdf(firstInvoiceId).catch(e => setError(e instanceof Error ? `Invoice was generated, but Drive PDF save failed: ${e.message}` : "Invoice was generated, but Drive PDF save failed. Retry from Invoices."));
+      let invoiceWarning = "";
+      if (accepted && firstInvoiceId && firstInvoice) {
+        try {
+          // Keep invoice creation outside the acceptance transaction. This lets
+          // the rental and motorcycle transition succeed independently, while
+          // invoice rules can validate against the now-active rental state.
+          await setDoc(doc(firestore, "invoices", firstInvoiceId), firstInvoice);
+          try { await persistInvoicePdf(firstInvoiceId); }
+          catch (e) { invoiceWarning = e instanceof Error ? ` Invoice created; saving its PDF to Drive failed: ${e.message}` : " Invoice created; saving its PDF to Drive failed. Retry from Invoices."; }
+        } catch (e) {
+          invoiceWarning = e instanceof Error ? ` Agreement accepted, but its first invoice could not be created: ${e.message}` : " Agreement accepted, but its first invoice could not be created. Generate it from Invoices.";
+        }
+      }
       await log(accepted ? "accept_agreement" : "decline_agreement", "rentals", rental.id);
       let notificationNote = "";
       try { await sendEmailNotification({ token: await currentUser.getIdToken(), event: accepted ? "rental_agreement_accepted" : "rental_agreement_declined", entityId: rental.id }); }
       catch { notificationNote = " The partner email could not be sent."; }
-      setAgreementToReview(null); setSignatureName(""); setToast(`${accepted ? "Agreement accepted. Your first weekly invoice was generated for the next Wednesday at 20:00." : "Agreement declined. Rental was cancelled."}${notificationNote}`);
+      setAgreementToReview(null); setSignatureName(""); setToast(`${accepted ? (invoiceWarning ? "Agreement accepted." : "Agreement accepted. Your first weekly invoice was generated for the next Wednesday at 20:00.") : "Agreement declined. Rental was cancelled."}${invoiceWarning}${notificationNote}`);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save your agreement response."); }
     finally { setBusy(false); }
   }
