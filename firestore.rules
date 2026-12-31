@@ -45,6 +45,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'pending';
     }
 
+    function riderOwnsActiveMotorcycle(motorcycleId) {
+      return isRider()
+        && resource.data.currentRiderUid == request.auth.uid
+        && resource.data.currentRentalId is string
+        && exists(/databases/$(database)/documents/rentals/$(resource.data.currentRentalId))
+        && get(/databases/$(database)/documents/rentals/$(resource.data.currentRentalId)).data.riderUid == request.auth.uid
+        && get(/databases/$(database)/documents/rentals/$(resource.data.currentRentalId)).data.motorcycleId == motorcycleId
+        && get(/databases/$(database)/documents/rentals/$(resource.data.currentRentalId)).data.status == 'active'
+        && get(/databases/$(database)/documents/rentals/$(resource.data.currentRentalId)).data.agreementStatus == 'accepted';
+    }
+
     function hasPermission(permission) {
       return hasProfile()
         && role() == 'staff'
@@ -105,23 +116,29 @@ service cloud.firestore {
 
     match /motorcycles/{motorcycleId} {
       allow get: if canReadModule('motorcycles.read', 'motorcycles.write')
-        || riderOwnsReservedMotorcycle(motorcycleId);
-      allow list: if canReadModule('motorcycles.read', 'motorcycles.write');
+        || riderOwnsReservedMotorcycle(motorcycleId)
+        || riderOwnsActiveMotorcycle(motorcycleId);
+      allow list: if canReadModule('motorcycles.read', 'motorcycles.write')
+        || (isRider() && resource.data.currentRiderUid == request.auth.uid);
       allow create, delete: if canWriteModule('motorcycles.write');
       allow update: if canWriteModule('motorcycles.write')
         || (riderOwnsReservedMotorcycle(motorcycleId)
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['status', 'reservedForUid', 'reservedRentalId', 'updatedAt'])
+            .hasOnly(['status', 'reservedForUid', 'reservedRentalId', 'currentRiderUid', 'currentRentalId', 'updatedAt'])
           && !('reservedForUid' in request.resource.data)
           && !('reservedRentalId' in request.resource.data)
           && ((request.resource.data.status == 'rented'
               && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.riderUid == request.auth.uid
               && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.status == 'active'
-              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'accepted')
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'accepted'
+              && request.resource.data.currentRiderUid == request.auth.uid
+              && request.resource.data.currentRentalId == resource.data.reservedRentalId)
             || (request.resource.data.status == 'available'
               && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.riderUid == request.auth.uid
               && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.status == 'cancelled'
-              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'declined')));
+              && getAfter(/databases/$(database)/documents/rentals/$(resource.data.reservedRentalId)).data.agreementStatus == 'declined'
+              && !('currentRiderUid' in request.resource.data)
+              && !('currentRentalId' in request.resource.data))));
     }
 
     match /riders/{riderId} {
@@ -166,6 +183,44 @@ service cloud.firestore {
               && request.resource.data.declinedByUid == request.auth.uid
               && request.resource.data.agreementDeclinedAt is timestamp
               && getAfter(/databases/$(database)/documents/motorcycles/$(resource.data.motorcycleId)).data.status == 'available')));
+    }
+
+    match /weeklyInspections/{inspectionId} {
+      allow get, list: if isAdmin()
+        || canReadModule('motorcycles.read', 'motorcycles.write')
+        || canReadModule('rentals.read', 'rentals.write')
+        || (isRider() && resource.data.riderUid == request.auth.uid);
+      allow create: if isRider()
+        && request.resource.data.keys().hasOnly(['riderUid', 'riderId', 'riderName', 'rentalId', 'motorcycleId', 'motorcycleLabel', 'weekEnding', 'odometerKm', 'photoDriveFileIds', 'photoDriveUrls', 'photoNames', 'status', 'submittedAt', 'createdAt', 'createdBy'])
+        && request.resource.data.riderUid == request.auth.uid
+        && request.resource.data.riderId is string
+        && request.resource.data.riderName is string
+        && request.resource.data.rentalId is string
+        && request.resource.data.motorcycleId is string
+        && request.resource.data.motorcycleLabel is string
+        && request.resource.data.weekEnding is string
+        && request.resource.data.weekEnding.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && inspectionId == request.resource.data.rentalId + '_' + request.resource.data.weekEnding
+        && request.resource.data.odometerKm is int
+        && request.resource.data.odometerKm >= 0
+        && request.resource.data.photoDriveFileIds is list
+        && request.resource.data.photoDriveFileIds.size() >= 2
+        && request.resource.data.photoDriveFileIds.size() <= 6
+        && request.resource.data.photoDriveUrls is list
+        && request.resource.data.photoDriveUrls.size() == request.resource.data.photoDriveFileIds.size()
+        && request.resource.data.photoNames is list
+        && request.resource.data.photoNames.size() == request.resource.data.photoDriveFileIds.size()
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.submittedAt is timestamp
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdBy == request.auth.uid
+        && exists(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId))
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderUid == request.auth.uid
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.riderId == request.resource.data.riderId
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.motorcycleId == request.resource.data.motorcycleId
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.status == 'active'
+        && get(/databases/$(database)/documents/rentals/$(request.resource.data.rentalId)).data.agreementStatus == 'accepted';
+      allow update, delete: if false;
     }
 
     match /maintenanceRecords/{recordId} {

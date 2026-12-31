@@ -1,4 +1,4 @@
-export type NotificationEvent = "application_submitted" | "rental_agreement_created" | "rental_agreement_accepted" | "rental_agreement_declined";
+export type NotificationEvent = "application_submitted" | "rental_agreement_created" | "rental_agreement_accepted" | "rental_agreement_declined" | "rental_collection_scheduled";
 
 const ENDPOINT = process.env.NEXT_PUBLIC_DRIVE_UPLOAD_ENDPOINT || "https://script.google.com/macros/s/AKfycbyFIMZEZQfL6ZryBZgFZiP9EYdxHEKseDUi5PYF4afTcVHiXcO_Qx7vQOtiY5mArvBLmw/exec";
 

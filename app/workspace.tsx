@@ -19,14 +19,14 @@ import { calculatePayrollNet, type PayrollAmounts } from "@/lib/operations";
 import { calculateLateFee, nextWednesdayDate, weeklyInvoiceDates, wednesdayDueAt } from "@/lib/billing";
 
 type Role = "super_admin" | "partner_admin" | "partner_finance" | "rider" | "staff";
-type Tab = "Overview" | "Motorcycles" | "Riders" | "Rentals" | "Payments" | "Expenses" | "Invoices" | "Funding repayment" | "Profit & distributions" | "Maintenance" | "Due tasks" | "Documents" | "Reports" | "Settings" | "Team access" | "Expense categories" | "Recurring expenses" | "HR" | "Payroll" | "Company documents";
+type Tab = "Overview" | "My motorcycle" | "Motorcycles" | "Riders" | "Rentals" | "Payments" | "Expenses" | "Invoices" | "Funding repayment" | "Profit & distributions" | "Maintenance" | "Due tasks" | "Documents" | "Reports" | "Settings" | "Team access" | "Expense categories" | "Recurring expenses" | "HR" | "Payroll" | "Company documents";
 type Row = { id: string; [key: string]: unknown };
 type Field = { name: string; label: string; type?: "text" | "number" | "date" | "email" | "select" | "file"; required?: boolean; options?: string[]; choices?: { value: string; label: string }[]; min?: number };
-type CollectionName = "motorcycles" | "riders" | "rentals" | "transactions" | "invoices" | "fundingAgreements" | "fundingRepayments" | "maintenanceRecords" | "documents" | "dueTasks" | "expenseCategories" | "recurringExpenses" | "employees" | "leaveRequests" | "payrollRecords" | "companyDocuments";
+type CollectionName = "motorcycles" | "riders" | "rentals" | "transactions" | "invoices" | "fundingAgreements" | "fundingRepayments" | "maintenanceRecords" | "documents" | "dueTasks" | "expenseCategories" | "recurringExpenses" | "employees" | "leaveRequests" | "payrollRecords" | "companyDocuments" | "weeklyInspections";
 const ACCESS_MODULES = [{ key: "overview", label: "Overview" }, { key: "motorcycles", label: "Motorcycles" }, { key: "riders", label: "Riders" }, { key: "rentals", label: "Rentals" }, { key: "payments", label: "Payments" }, { key: "expenses", label: "Expenses" }, { key: "invoices", label: "Invoices" }, { key: "funding", label: "Funding repayment" }, { key: "finance", label: "Profit & distributions" }, { key: "maintenance", label: "Maintenance" }, { key: "dueTasks", label: "Due tasks" }, { key: "reports", label: "Reports" }, { key: "settings", label: "Settings" }, { key: "expenseCategories", label: "Expense categories" }, { key: "recurringExpenses", label: "Recurring expenses" }, { key: "hr", label: "HR" }, { key: "payroll", label: "Payroll" }, { key: "companyDocs", label: "Company documents" }];
 
 const nav: { label: Tab; icon: typeof Bike }[] = [
-  { label: "Overview", icon: LayoutDashboard }, { label: "Motorcycles", icon: Bike }, { label: "Riders", icon: Users },
+  { label: "Overview", icon: LayoutDashboard }, { label: "My motorcycle", icon: Bike }, { label: "Motorcycles", icon: Bike }, { label: "Riders", icon: Users },
   { label: "Rentals", icon: CalendarDays }, { label: "Payments", icon: Wallet }, { label: "Expenses", icon: ArrowDownRight },
   { label: "Invoices", icon: FileText }, { label: "Expense categories", icon: Settings }, { label: "Recurring expenses", icon: CalendarDays },
   { label: "Funding repayment", icon: CircleDollarSign }, { label: "Profit & distributions", icon: Activity },
@@ -35,7 +35,7 @@ const nav: { label: Tab; icon: typeof Bike }[] = [
 ];
 const navGroups: { label: string; tabs: Tab[] }[] = [
   { label: "Home", tabs: ["Overview"] },
-  { label: "Fleet & riders", tabs: ["Motorcycles", "Riders", "Rentals", "Documents"] },
+  { label: "Fleet & riders", tabs: ["My motorcycle", "Motorcycles", "Riders", "Rentals", "Documents"] },
   { label: "Finance", tabs: ["Payments", "Expenses", "Invoices", "Funding repayment", "Profit & distributions", "Reports"] },
   { label: "Maintenance & operations", tabs: ["Maintenance", "Due tasks", "Expense categories", "Recurring expenses"] },
   { label: "People", tabs: ["Team access", "HR", "Payroll"] },
@@ -85,6 +85,38 @@ function joburgDate(date: Date) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 function rentalInvoiceId(rentalId: string, dueDate: string) { return `rent-${rentalId}-${dueDate}`; }
+function motorcycleSnapshotFromRental(rental: Row, riderUid: string): Row | undefined {
+  if (typeof rental.motorcycleId !== "string" || !rental.motorcycleId) return undefined;
+  const agreement = typeof rental.agreementText === "string" ? rental.agreementText : "";
+  const agreementField = (name: string) => agreement.match(new RegExp(`^${name}:\\s*(.*)$`, "mi"))?.[1]?.trim() ?? "";
+  return {
+    id: rental.motorcycleId,
+    fleetCode: text(rental.motorcycleLabelSnapshot) || "Agreement motorcycle",
+    make: agreementField("Make") || "Not recorded",
+    model: agreementField("Model") || "Not recorded",
+    registrationNumber: agreementField("Registration") || "Not recorded",
+    vin: agreementField("VIN") || "Not recorded",
+    status: "rented",
+    currentRiderUid: riderUid,
+    currentRentalId: rental.id,
+  };
+}
+function nextInspectionSunday(now = new Date()) {
+  const localDate = joburgDate(now);
+  const [year, month, day] = localDate.split("-").map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Johannesburg", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const afterDeadlineToday = weekday === 0 && time >= "18:00";
+  const daysAhead = afterDeadlineToday ? 7 : (7 - weekday) % 7;
+  return new Date(Date.UTC(year, month - 1, day + daysAhead)).toISOString().slice(0, 10);
+}
+function datetimeLocal(value: unknown) {
+  if (!(value instanceof Timestamp)) return "";
+  const date = value.toDate();
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Johannesburg", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
 function createInvoiceNumber(dueDate: string) { return `UPD-INV-${dueDate.replaceAll("-", "")}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`; }
 
 function Metric({ title, value, note, icon: Icon }: { title: string; value: string; note: string; icon: typeof Bike }) {
@@ -95,7 +127,7 @@ export default function Workspace() {
   const { user, role, profileName, profileTitle, permissions } = useAuth();
   const [tab, setTab] = useState<Tab>("Overview");
   const [mobile, setMobile] = useState(false);
-  const [rows, setRows] = useState<Record<CollectionName, Row[]>>({ motorcycles: [], riders: [], rentals: [], transactions: [], invoices: [], fundingAgreements: [], fundingRepayments: [], maintenanceRecords: [], documents: [], dueTasks: [], expenseCategories: [], recurringExpenses: [], employees: [], leaveRequests: [], payrollRecords: [], companyDocuments: [] });
+  const [rows, setRows] = useState<Record<CollectionName, Row[]>>({ motorcycles: [], riders: [], rentals: [], transactions: [], invoices: [], fundingAgreements: [], fundingRepayments: [], maintenanceRecords: [], documents: [], dueTasks: [], expenseCategories: [], recurringExpenses: [], employees: [], leaveRequests: [], payrollRecords: [], companyDocuments: [], weeklyInspections: [] });
   const [knownUsers, setKnownUsers] = useState<Row[]>([]);
   const [settings, setSettings] = useState<Row | null>(null);
   const [error, setError] = useState("");
@@ -104,6 +136,8 @@ export default function Workspace() {
   const [editing, setEditing] = useState<Row | null>(null);
   const [selectedRider, setSelectedRider] = useState<Row | null>(null);
   const [selectedBike, setSelectedBike] = useState<Row | null>(null);
+  const [selectedRiderBike, setSelectedRiderBike] = useState<{ bike: Row; rental: Row } | null>(null);
+  const [appointmentRental, setAppointmentRental] = useState<Row | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<{ title: string; row: Row; collection?: CollectionName } | null>(null);
   const [editingTeamMember, setEditingTeamMember] = useState<Row | null>(null);
   const [editingTeamProfile, setEditingTeamProfile] = useState<Row | null>(null);
@@ -124,8 +158,11 @@ export default function Workspace() {
       listen("transactions", query(collection(firestore, "transactions"), where("riderUid", "==", user.uid)));
       listen("invoices", query(collection(firestore, "invoices"), where("riderUid", "==", user.uid)));
       listen("documents", query(collection(firestore, "documents"), where("userUid", "==", user.uid)));
+      listen("motorcycles", query(collection(firestore, "motorcycles"), where("currentRiderUid", "==", user.uid)));
+      listen("weeklyInspections", query(collection(firestore, "weeklyInspections"), where("riderUid", "==", user.uid)));
     } else if (role === "staff") {
       if (staffCanRead("motorcycles")) listen("motorcycles", collection(firestore, "motorcycles"));
+      if (staffCanRead("motorcycles") || staffCanRead("rentals")) listen("weeklyInspections", collection(firestore, "weeklyInspections"));
       if (staffCanRead("riders") || staffCanRead("hr")) listen("riders", collection(firestore, "riders"));
       if (staffCanRead("rentals")) listen("rentals", collection(firestore, "rentals"));
       if (staffCanRead("maintenance")) listen("maintenanceRecords", collection(firestore, "maintenanceRecords"));
@@ -144,7 +181,7 @@ export default function Workspace() {
       if (staffCanRead("expenses") || permissions.includes("finance.read")) listenTransactionKind("expense");
       if (permissions.includes("users.read") || staffCanRead("hr")) stops.push(onSnapshot(collection(firestore, "profiles"), snap => setKnownUsers(snap.docs.map(item => ({ id: item.id, ...item.data() }))), e => setError(`profiles: ${e.code}`)));
     } else {
-      const names: CollectionName[] = ["motorcycles", "rentals", "transactions", "invoices", "fundingAgreements", "fundingRepayments", "maintenanceRecords", "dueTasks", "expenseCategories", "recurringExpenses", ...(role === "partner_admin" || role === "super_admin" ? ["riders", "documents"] as CollectionName[] : []), ...(role === "super_admin" ? ["employees", "leaveRequests", "payrollRecords", "companyDocuments"] as CollectionName[] : [])];
+      const names: CollectionName[] = ["motorcycles", "rentals", "transactions", "invoices", "fundingAgreements", "fundingRepayments", "maintenanceRecords", "dueTasks", "expenseCategories", "recurringExpenses", "weeklyInspections", ...(role === "partner_admin" || role === "super_admin" ? ["riders", "documents"] as CollectionName[] : []), ...(role === "super_admin" ? ["employees", "leaveRequests", "payrollRecords", "companyDocuments"] as CollectionName[] : [])];
       names.forEach(name => listen(name, collection(firestore, name)));
       stops.push(onSnapshot(collection(firestore, "profiles"), snap => setKnownUsers(snap.docs.map(item => ({ id: item.id, ...item.data() }))), e => setError(`profiles: ${e.code}`)));
     }
@@ -166,7 +203,7 @@ export default function Workspace() {
     return isAdmin || (role === "staff" && permissions.includes(`${module}.write`)) || (role === "partner_finance" && ["payments", "expenses", "expenseCategories", "recurringExpenses"].includes(module));
   }
   const navPermission: Partial<Record<Tab, string>> = { Overview: "overview", Motorcycles: "motorcycles", Riders: "riders", Rentals: "rentals", Payments: "payments", Expenses: "expenses", Invoices: "invoices", "Funding repayment": "funding", "Profit & distributions": "finance", Maintenance: "maintenance", "Due tasks": "dueTasks", Reports: "reports", Settings: "settings", "Expense categories": "expenses", "Recurring expenses": "expenses", HR: "hr", Payroll: "payroll", "Company documents": "companyDocs", "Team access": "hr" };
-  const visibleNav = role === "rider" ? nav.filter(n => ["Overview", "Rentals", "Payments", "Invoices", "Documents"].includes(n.label)) : role === "partner_finance" ? nav.filter(n => !["Documents", "Riders", "Team access", "HR", "Payroll", "Company documents"].includes(n.label)) : role === "partner_admin" ? nav.filter(n => !["HR", "Payroll", "Company documents"].includes(n.label)) : role === "staff" ? nav.filter(n => n.label !== "Documents" && (n.label === "Team access" ? permissions.includes("hr.write") : staffCanRead(navPermission[n.label] ?? ""))) : nav;
+  const visibleNav = role === "rider" ? nav.filter(n => ["Overview", "My motorcycle", "Rentals", "Payments", "Invoices", "Documents"].includes(n.label)) : role === "partner_finance" ? nav.filter(n => !["Documents", "Riders", "Team access", "HR", "Payroll", "Company documents", "My motorcycle"].includes(n.label)) : role === "partner_admin" ? nav.filter(n => !["HR", "Payroll", "Company documents", "My motorcycle"].includes(n.label)) : role === "staff" ? nav.filter(n => n.label !== "Documents" && n.label !== "My motorcycle" && (n.label === "Team access" ? permissions.includes("hr.write") : staffCanRead(navPermission[n.label] ?? ""))) : nav.filter(n => n.label !== "My motorcycle");
   const visibleNavGroups = navGroups.map(group => ({ ...group, items: visibleNav.filter(item => group.tabs.includes(item.label)) })).filter(group => group.items.length > 0);
   const transactions = rows.transactions;
   const month = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg", year: "numeric", month: "2-digit" }).format(new Date());
@@ -317,8 +354,8 @@ export default function Workspace() {
           if (newStatus === "cancelled" && !sameReservation && liveStatus !== "available") throw new Error("The motorcycle is no longer available to release for this rental.");
           if (editing) transaction.update(target, rentalData); else transaction.set(target, { ...rentalData, createdBy: currentUser.uid, createdAt: serverTimestamp() });
           if (newStatus === "pending_acceptance") transaction.update(motorcycleRef, { status: "reserved", reservedForUid: riderUid, reservedRentalId: target.id, updatedAt: serverTimestamp() });
-          else if (newStatus === "completed" || newStatus === "cancelled") transaction.update(motorcycleRef, { status: "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
-          if (previousRef && previousMotorcycle?.exists()) transaction.update(previousRef, { status: "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
+          else if (newStatus === "completed" || newStatus === "cancelled") transaction.update(motorcycleRef, { status: "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), currentRiderUid: deleteField(), currentRentalId: deleteField(), updatedAt: serverTimestamp() });
+          if (previousRef && previousMotorcycle?.exists()) transaction.update(previousRef, { status: "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), currentRiderUid: deleteField(), currentRentalId: deleteField(), updatedAt: serverTimestamp() });
         });
       } else if (spec.collection === "motorcycles") {
         const occupiedRental = rows.rentals.find(r => r.motorcycleId === target.id && ["active", "pending_acceptance"].includes(String(r.status)));
@@ -601,7 +638,7 @@ export default function Workspace() {
           firstInvoice = { invoiceNumber: createInvoiceNumber(dueDate), kind: "rental_weekly", riderUid: currentUser.uid, riderId: data.riderId, rentalId: rental.id, description: `Weekly motorcycle rental · ${text(data.motorcycleLabelSnapshot) || text(data.agreementReference)}`, amount: Number(data.weeklyRate), issueDate: joburgDate(acceptedAt.toDate()), dueDate, dueAt: Timestamp.fromDate(wednesdayDueAt(dueDate)), dueTime: "20:00", lateFeePerDay: 50, status: "due", createdBy: currentUser.uid, createdAt: acceptedAt };
         }
         transaction.update(rentalRef, accepted ? { status: "active", agreementStatus: "accepted", acceptedByUid: currentUser.uid, signedName, agreementAcceptedAt: acceptedAt, updatedAt: serverTimestamp() } : { status: "cancelled", agreementStatus: "declined", declinedByUid: currentUser.uid, agreementDeclinedAt: acceptedAt, updatedAt: serverTimestamp() });
-        transaction.update(motorcycleRef, { status: accepted ? "rented" : "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
+        transaction.update(motorcycleRef, accepted ? { status: "rented", currentRiderUid: currentUser.uid, currentRentalId: rental.id, reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() } : { status: "available", reservedForUid: deleteField(), reservedRentalId: deleteField(), updatedAt: serverTimestamp() });
       });
       let invoiceWarning = "";
       if (accepted && firstInvoiceId && firstInvoice) {
@@ -622,6 +659,67 @@ export default function Workspace() {
       catch { notificationNote = " The partner email could not be sent."; }
       setAgreementToReview(null); setSignatureName(""); setToast(`${accepted ? (invoiceWarning ? "Agreement accepted." : "Agreement accepted. Your first weekly invoice was generated for the next Wednesday at 20:00.") : "Agreement declined. Rental was cancelled."}${invoiceWarning}${notificationNote}`);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save your agreement response."); }
+    finally { setBusy(false); }
+  }
+  async function scheduleCollectionAppointment(event: FormEvent<HTMLFormElement>, rental: Row) {
+    event.preventDefault();
+    if (!isAdmin || rental.status !== "active" || rental.agreementStatus !== "accepted") return;
+    const form = new FormData(event.currentTarget);
+    const appointmentValue = String(form.get("collectionAppointmentAt") || "");
+    const location = String(form.get("collectionLocation") || "").trim();
+    const instructions = String(form.get("collectionInstructions") || "").trim();
+    const appointmentAt = new Date(appointmentValue.length === 16 ? `${appointmentValue}:00+02:00` : appointmentValue);
+    if (!appointmentValue || Number.isNaN(appointmentAt.getTime()) || appointmentAt.getTime() <= Date.now()) {
+      setError("Choose a future collection date and time."); return;
+    }
+    if (!location) { setError("Enter the collection location."); return; }
+    setBusy(true); setError("");
+    try {
+      const update = { collectionAppointmentAt: Timestamp.fromDate(appointmentAt), collectionLocation: location, collectionInstructions: instructions, collectionAppointmentSetBy: currentUser.uid, collectionAppointmentUpdatedAt: serverTimestamp() };
+      await updateDoc(doc(firestore, "rentals", rental.id), update);
+      setSelectedRecord(current => current?.row.id === rental.id ? { ...current, row: { ...current.row, ...update, collectionAppointmentUpdatedAt: Timestamp.now() } } : current);
+      let note = "";
+      try { await sendEmailNotification({ token: await currentUser.getIdToken(), event: "rental_collection_scheduled", entityId: rental.id }); }
+      catch (e) { note = e instanceof Error ? ` Appointment saved, but rider email failed: ${e.message}` : " Appointment saved, but rider email failed."; }
+      setAppointmentRental(null);
+      setToast(`Collection appointment saved.${note}`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save the collection appointment."); }
+    finally { setBusy(false); }
+  }
+  async function syncActiveRentalMotorcycles() {
+    if (!isAdmin) return;
+    setBusy(true); setError("");
+    try {
+      const activeRentals = rentalRows.filter(rental => rental.status === "active" && rental.agreementStatus === "accepted" && typeof rental.motorcycleId === "string" && typeof rental.riderUid === "string");
+      await Promise.all(activeRentals.map(rental => updateDoc(doc(firestore, "motorcycles", String(rental.motorcycleId)), { status: "rented", currentRiderUid: rental.riderUid, currentRentalId: rental.id, updatedAt: serverTimestamp() })));
+      setToast(`Synced ${activeRentals.length} active rental motorcycle assignment${activeRentals.length === 1 ? "" : "s"}.`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not sync active motorcycle assignments."); }
+    finally { setBusy(false); }
+  }
+  async function submitWeeklyBikeInspection(event: FormEvent<HTMLFormElement>, bike: Row, rental: Row, weekEnding: string) {
+    event.preventDefault();
+    if (role !== "rider" || rental.status !== "active" || rental.agreementStatus !== "accepted" || rental.riderUid !== currentUser.uid) return;
+    if (weekEnding !== nextInspectionSunday()) { setError("The Sunday 18:00 deadline passed. Submit for the next Sunday check-in."); return; }
+    const form = new FormData(event.currentTarget);
+    const odometerKm = Number(form.get("odometerKm"));
+    const photos = form.getAll("inspectionPhotos").filter((file): file is File => file instanceof File && file.size > 0);
+    if (!Number.isInteger(odometerKm) || odometerKm < 0) { setError("Enter the odometer reading as a whole number of kilometres."); return; }
+    if (photos.length < 2 || photos.length > 6) { setError("Capture or choose between 2 and 6 inspection photos."); return; }
+    if (photos.some(file => !["image/jpeg", "image/png"].includes(file.type) || file.size > 10 * 1024 * 1024)) { setError("Each inspection photo must be a JPG or PNG up to 10 MB."); return; }
+    setBusy(true); setError("");
+    try {
+      const uploaded = [];
+      for (const file of photos) uploaded.push(await uploadPrivateDriveFile({ endpoint: DRIVE_UPLOAD_ENDPOINT, token: await currentUser.getIdToken(), ownerUid: bike.id, ownerType: "inspection", rentalId: rental.id, documentType: "inspection", file }));
+      const inspectionId = `${rental.id}_${weekEnding}`;
+      await setDoc(doc(firestore, "weeklyInspections", inspectionId), {
+        riderUid: currentUser.uid, riderId: rental.riderId, riderName: profileName || currentUser.displayName || currentUser.email || "Rider", rentalId: rental.id, motorcycleId: bike.id,
+        motorcycleLabel: motorcycleLabelForForm(bike), weekEnding, odometerKm,
+        photoDriveFileIds: uploaded.map(file => file.driveFileId), photoDriveUrls: uploaded.map(file => file.driveUrl), photoNames: uploaded.map(file => file.name),
+        status: "submitted", submittedAt: Timestamp.now(), createdAt: serverTimestamp(), createdBy: currentUser.uid,
+      });
+      setToast(`Odometer reading and ${uploaded.length} inspection photos submitted for Sunday ${weekEnding}.`);
+      setSelectedRiderBike(null);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not submit the weekly motorcycle inspection."); }
     finally { setBusy(false); }
   }
   async function openFile(row: Row) {
@@ -651,6 +749,9 @@ export default function Workspace() {
   const rentalRows: Row[] = rows.rentals.map(row => ({ ...row, motorcycleLabel: typeof row.motorcycleLabelSnapshot === "string" ? row.motorcycleLabelSnapshot : motorcycleLabel(rows.motorcycles.find(bike => bike.id === row.motorcycleId)), riderLabel: riderLabel(rows.riders.find(rider => rider.id === row.riderId)) }));
   const maintenanceRows: Row[] = rows.maintenanceRecords.map(row => ({ ...row, motorcycleLabel: motorcycleLabel(rows.motorcycles.find(bike => bike.id === row.motorcycleId)) }));
   const currentRiderRental = rentalRows.find(row => ["active", "pending_acceptance"].includes(String(row.status))) ?? rentalRows[0];
+  const riderAssignedBike = role === "rider" && currentRiderRental?.status === "active" && currentRiderRental.agreementStatus === "accepted"
+    ? rows.motorcycles.find(bike => bike.id === currentRiderRental.motorcycleId && bike.currentRentalId === currentRiderRental.id && bike.currentRiderUid === currentUser.uid) ?? motorcycleSnapshotFromRental(currentRiderRental, currentUser.uid)
+    : undefined;
       const selectedBikeRental = selectedBike ? rentalRows.find(row => row.motorcycleId === selectedBike.id && ["active", "pending_acceptance"].includes(String(row.status))) : undefined;
   const selectedBikeRider = selectedBikeRental ? rows.riders.find(rider => rider.id === selectedBikeRental.riderId) : undefined;
   const repaymentRows = rows.fundingRepayments.map(row => ({ ...row, agreementName: text(rows.fundingAgreements.find(agreement => agreement.id === row.agreementId)?.funderName) }));
@@ -718,7 +819,7 @@ export default function Workspace() {
     : invoiceRows;
   const rowsForTab = tab === "Motorcycles" ? rows.motorcycles : tab === "Riders" ? rows.riders : tab === "Rentals" ? rentalRows : tab === "Maintenance" ? maintenanceRows : tab === "Invoices" ? visibleInvoiceRows : tab === "Funding repayment" ? repaymentRows : tab === "Due tasks" ? dueItems : tab === "Documents" ? rows.documents : tab === "Expense categories" ? rows.expenseCategories : tab === "Recurring expenses" ? rows.recurringExpenses : tab === "HR" ? rows.employees : tab === "Payroll" ? rows.payrollRecords : transactions.filter(r => tab === "Expenses" ? r.kind === "expense" : r.kind === "income");
   const columns = spec?.columns ?? (tab === "Invoices" ? ["invoiceNumber", "riderName", "description", "amount", "dueDate", "lateFee", "displayStatus"] : tab === "Payments" || tab === "Expenses" ? ["reference", "transactionDate", "counterparty", "sourceDocumentNumber", "category", "amount", "status"] : tab === "Payroll" ? ["employeeName", "workerType", "payPeriod", "payDate", "gross", "paye", "employeeUif", "employerUif", "sdl", "netPay", "status"] : tab === "Funding repayment" ? ["dueDate", "amount", "status", "agreementName"] : tab === "Due tasks" ? ["title", "dueDate", "entityName", "status"] : tab === "Documents" ? ["name", "contentType", "size", "createdAt"] : []);
-  const title: Record<Tab, string> = { Overview: "Business overview", Motorcycles: "Motorcycles", Riders: "Riders", Rentals: "Rentals", Payments: "Payments", Expenses: "Expenses", Invoices: "Invoices", "Funding repayment": "Funding repayment", "Profit & distributions": "Profit & distributions", Maintenance: "Maintenance", "Due tasks": "Due tasks", Documents: "Documents", Reports: "Reports", Settings: "Settings", "Team access": "Team access", "Expense categories": "Expense categories", "Recurring expenses": "Recurring expense reminders", HR: "Human resources", Payroll: "Payroll preparation", "Company documents": "Company documents" };
+  const title: Record<Tab, string> = { Overview: "Business overview", "My motorcycle": "My motorcycle", Motorcycles: "Motorcycles", Riders: "Riders", Rentals: "Rentals", Payments: "Payments", Expenses: "Expenses", Invoices: "Invoices", "Funding repayment": "Funding repayment", "Profit & distributions": "Profit & distributions", Maintenance: "Maintenance", "Due tasks": "Due tasks", Documents: "Documents", Reports: "Reports", Settings: "Settings", "Team access": "Team access", "Expense categories": "Expense categories", "Recurring expenses": "Recurring expense reminders", HR: "Human resources", Payroll: "Payroll preparation", "Company documents": "Company documents" };
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobile ? "sidebar-open" : ""}`}><div className="brand"><div className="workspace-brand-panel"><Image src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/brand/updaze-primary-logo.png`} width={780} height={200} alt="Updaze Mobility"/></div><button className="mobile-close" onClick={() => setMobile(false)} aria-label="Close menu"><X size={18}/></button></div><div className="workspace-label">WORKSPACE</div><nav>{visibleNavGroups.map(group => <section className="nav-group" key={group.label}><h2>{group.label}</h2>{group.items.map(n => { const Icon = n.icon; return <button key={n.label} className={`nav-item ${tab === n.label ? "active" : ""}`} onClick={() => { setTab(n.label); setMobile(false); setError(""); setFormOpen(false); setEditing(null); setEditingTeamMember(null); setEditingTeamProfile(null); }}><Icon size={17}/><span>{n.label}</span></button>; })}</section>)}</nav><div className="sidebar-bottom"><div className="support-card"><Activity size={18}/><b>{profileTitle || role.replaceAll("_", " ")}</b><p>{currentUser.email}</p></div><div className="profile"><div className="avatar">{(currentUser.email?.[0] ?? "U").toUpperCase()}</div><div className="profile-copy"><b>{profileName || currentUser.displayName || currentUser.email || "Updaze user"}</b><small>{profileTitle || role.replaceAll("_", " ")}</small></div></div><button className="sidebar-logout" onClick={() => { if (auth) void signOut(auth).then(() => window.location.assign(`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/`)); }}><LogOut size={16}/><span>Sign out</span></button></div></aside>
@@ -735,6 +836,12 @@ export default function Workspace() {
         {tab === "Documents" && <button className="primary-button" onClick={() => setFormOpen(v => !v)}><Plus size={17}/>Upload document</button>}
       </div>
       {error && <div className="bottom-note" role="alert">{error}<button className="text-button" onClick={() => setError("")}>Dismiss</button></div>}{toast && <div className="toast" role="status">{toast}</div>}
+      {tab === "My motorcycle" && role === "rider" && <section className="panel rider-motorcycle-page"><div className="panel-heading"><div><h2>My assigned motorcycle</h2><p>Open your bike to submit the weekly odometer and inspection photos. Check-ins are due Sundays by 18:00 South Africa time.</p></div></div>{riderAssignedBike && currentRiderRental ? <><button type="button" className="assigned-bike-card" onClick={() => setSelectedRiderBike({ bike: riderAssignedBike, rental: currentRiderRental })}><span className="bike-status-icon rented"><Bike size={20}/></span><span><b>{motorcycleLabelForForm(riderAssignedBike)}</b><small>Registration {text(riderAssignedBike.registrationNumber) || "Not recorded"} · Click to open bike details</small></span><span className="status-arrow">Open</span></button>{selectedRiderBike && <section className="panel rider-bike-details"><div className="panel-heading"><div><span className="eyebrow">ASSIGNED MOTORCYCLE</span><h3>{motorcycleLabelForForm(selectedRiderBike.bike)}</h3></div><button className="text-button" onClick={() => setSelectedRiderBike(null)}>Close details</button></div><RecordDetails row={selectedRiderBike.bike}/>{selectedRiderBike.rental.collectionAppointmentAt instanceof Timestamp && <div className="related-record"><b>Collection appointment</b><span>{datetimeLocal(selectedRiderBike.rental.collectionAppointmentAt).replace("T", " · ")} · {text(selectedRiderBike.rental.collectionLocation)}</span></div>}{(() => { const due = nextInspectionSunday(); const inspection = rows.weeklyInspections.find(item => item.rentalId === selectedRiderBike.rental.id && item.weekEnding === due); return <section className="weekly-inspection"><div><h3>Weekly inspection · due {dateText(due)} at 18:00</h3><p>Enter the current odometer reading and capture 2–6 clear photos showing the motorcycle condition.</p></div>{inspection ? <p className="inspection-submitted"><CheckCircle2 size={17}/>Submitted: {Number(inspection.odometerKm).toLocaleString("en-ZA")} km · {dateText(inspection.submittedAt)}</p> : <WeeklyInspectionForm busy={busy} weekEnding={due} onSubmit={event => void submitWeeklyBikeInspection(event, selectedRiderBike.bike, selectedRiderBike.rental, due)}/>}</section>; })()}<h3 className="detail-section-title">Previous odometer readings and inspections</h3>{rows.weeklyInspections.filter(item => item.rentalId === selectedRiderBike.rental.id).sort((a, b) => String(b.weekEnding).localeCompare(String(a.weekEnding))).map(item => <article className="inspection-history-card" key={item.id}><div><b>{dateText(item.weekEnding)} · {Number(item.odometerKm).toLocaleString("en-ZA")} km</b><small>Submitted {dateText(item.submittedAt)}</small></div><div className="inspection-photo-links">{(Array.isArray(item.photoDriveUrls) ? item.photoDriveUrls : []).map((url, index) => <a key={`${item.id}-${index}`} href={String(url)} target="_blank" rel="noreferrer">Photo {index + 1}</a>)}</div></article>)}</section>}</> : <p>No active accepted rental motorcycle is assigned to your account yet.</p>}</section>}
+      {tab === "My motorcycle" && role === "rider" && currentRiderRental?.status === "active" && <section className="panel motorcycle-collection-status"><div className="panel-heading"><div><span className="eyebrow">COLLECTION STATUS</span><h2>{currentRiderRental.collectionAppointmentAt instanceof Timestamp ? "Collection appointment scheduled" : "Awaiting collection appointment"}</h2></div><span className={`status-mark ${currentRiderRental.collectionAppointmentAt instanceof Timestamp ? "scheduled" : "pending"}`}>{currentRiderRental.collectionAppointmentAt instanceof Timestamp ? "Scheduled" : "Pending"}</span></div>{currentRiderRental.collectionAppointmentAt instanceof Timestamp ? <p>Your assigned motorcycle is ready for collection on <b>{datetimeLocal(currentRiderRental.collectionAppointmentAt).replace("T", " at ")} South Africa time</b> at <b>{text(currentRiderRental.collectionLocation) || "the location provided by Updaze Mobility"}</b>. Check this page for any updated appointment details.</p> : <p>Your accepted agreement and assigned motorcycle are visible above. Updaze Mobility will add the collection date, time, and location here and email you when the appointment is arranged.</p>}</section>}
+      {tab === "Motorcycles" && isAdmin && <section className="panel inspection-admin-panel"><div className="panel-heading"><div><h2>Weekly odometer and inspection history</h2><p>Check-in readings and rider inspection photos, grouped by motorcycle.</p></div></div>{rows.motorcycles.map(bike => { const history = rows.weeklyInspections.filter(item => item.motorcycleId === bike.id).sort((a, b) => String(b.weekEnding).localeCompare(String(a.weekEnding))); return <details className="inspection-bike-group" key={`inspection-${bike.id}`}><summary><span className="bike-status-icon rented"><Bike size={18}/></span><span><b>{motorcycleLabelForForm(bike)}</b><small>{history.length} weekly check-in{history.length === 1 ? "" : "s"}</small></span></summary>{history.length ? history.map(item => <article className="inspection-history-card" key={item.id}><div><b>{dateText(item.weekEnding)} · {Number(item.odometerKm).toLocaleString("en-ZA")} km</b><small>{text(item.riderName)} · Submitted {dateText(item.submittedAt)}</small></div><div className="inspection-photo-links">{(Array.isArray(item.photoDriveUrls) ? item.photoDriveUrls : []).map((url, index) => <a key={`${item.id}-${index}`} href={String(url)} target="_blank" rel="noreferrer">Photo {index + 1}</a>)}</div></article>) : <p>No weekly readings submitted.</p>}</details>; })}</section>}
+      {tab === "Rentals" && isAdmin && rentalRows.some(rental => rental.status === "active" && rental.agreementStatus === "accepted") && <section className="panel collection-appointments"><div className="panel-heading"><div><h2>Motorcycle collection appointments</h2><p>Schedule and email collection details after a rider accepts the agreement.</p></div></div>{rentalRows.filter(rental => rental.status === "active" && rental.agreementStatus === "accepted").map(rental => <article className="inspection-history-card" key={`collection-${rental.id}`}><div><b>{text(rental.riderLabel)} · {text(rental.motorcycleLabel)}</b><small>{rental.collectionAppointmentAt ? `Scheduled ${datetimeLocal(rental.collectionAppointmentAt).replace("T", " · ")} at ${text(rental.collectionLocation)}` : "Collection appointment not set"}</small></div><button className="secondary-button" onClick={() => setAppointmentRental(rental)}>{rental.collectionAppointmentAt ? "Edit appointment" : "Schedule collection"}</button></article>)}</section>}
+      {appointmentRental && <Modal title={`Collection appointment · ${text(appointmentRental.riderLabel)}`} error={error} busy={busy} onClose={() => !busy && setAppointmentRental(null)}><CollectionAppointmentForm initial={appointmentRental} busy={busy} onCancel={() => setAppointmentRental(null)} onSubmit={event => void scheduleCollectionAppointment(event, appointmentRental)}/></Modal>}
+      {tab === "Motorcycles" && isAdmin && <div className="inspection-sync-row"><span>For rentals accepted before weekly motorcycle check-ins were added, sync active bike assignments once.</span><button type="button" className="secondary-button" disabled={busy} onClick={() => void syncActiveRentalMotorcycles()}>Sync active assignments</button></div>}
       {tab === "HR" && <div className="due-task-intro"><b>Driver and staff records:</b> set the job title to Driver and link the existing rider / driver portal account. That link records the person for HR and payroll preparation; it does not grant admin or finance permissions. Rider portal access continues to come from the approved rider account.</div>}
       {tab === "Overview" && role === "rider" && <section className="rider-overview"><div className="rider-welcome"><span className="welcome-kicker">RIDER PORTAL</span><h2>Welcome, {profileName?.trim().split(/\s+/)[0] || "rider"}</h2><p>Your rental and account activity, in one place.</p></div><div className="metrics-grid rider-metrics"><Metric title="Rental status" value={currentRiderRental ? (labelMap[String(currentRiderRental.status)] ?? text(currentRiderRental.status)) : "No rental"} note={currentRiderRental ? "Your current motorcycle rental" : "A rental will appear here when issued"} icon={Bike}/><Metric title="Agreement" value={!currentRiderRental ? "—" : currentRiderRental.agreementStatus === "pending" ? "Needs your review" : labelMap[String(currentRiderRental.agreementStatus)] ?? "Not issued"} note="Review and accept agreements under Rentals" icon={FileText}/><Metric title="Your documents" value={String(rows.documents.length)} note="Documents on your rider profile" icon={FileText}/><Metric title="Your payment claims" value={String(transactions.length)} note={`${transactions.filter(item => item.status === "pending").length} awaiting review`} icon={Wallet}/></div>{currentRiderRental && <article className="panel rider-current-rental"><div><span className="eyebrow">YOUR MOTORCYCLE</span><h3>{text(currentRiderRental.motorcycleLabel)}</h3><p>{dateText(currentRiderRental.startDate)}{currentRiderRental.endDate ? ` to ${dateText(currentRiderRental.endDate)}` : ""} · {cash(currentRiderRental.weeklyRate)} per week</p></div><div className="form-actions"><span className="rental-state">{labelMap[String(currentRiderRental.status)] ?? text(currentRiderRental.status)}</span><button className="secondary-button" onClick={() => setTab("Rentals")}>Open rentals</button></div></article>}{riderRentalSchedule.length > 0 && <section className="panel rider-invoice-schedule"><div className="panel-heading"><div><h2>Weekly invoices</h2><p>Rent is due Wednesdays by 20:00. Late fees are R50 per started day unless an arrangement is recorded.</p></div><button className="secondary-button" onClick={() => setTab("Invoices")}>Open invoices</button></div><div className="invoice-schedule-list">{riderRentalSchedule.map(item => <article className="invoice-schedule-row" key={item.id}><div><b>{dateText(item.dueDate)} · {text(item.rental.motorcycleLabel)}</b><small>{item.invoice ? `Invoice ${text(item.invoice.invoiceNumber)} · ${labelMap[String(item.invoice.displayStatus)] ?? text(item.invoice.displayStatus)}` : "Invoice not generated yet"}</small></div><strong>{cash(item.invoice?.totalDue ?? item.rental.weeklyRate)}</strong>{item.invoice?.driveUrl ? <a className="secondary-button" href={String(item.invoice.driveUrl)} target="_blank" rel="noreferrer">Download PDF</a> : item.invoice ? <button className="secondary-button" disabled={busy} onClick={() => void persistInvoicePdf(item.invoice!.id)}>Save PDF</button> : <button className="primary-button" disabled={busy} onClick={() => void generateWeeklyInvoice(item.rental, item.dueDate)}>Generate invoice</button>}</article>)}</div></section>}</section>}
       {tab === "Overview" && role !== "rider" && <><div className="welcome-strip"><div><span className="welcome-kicker">UPDAZE MOBILITY</span><h2>Built to move. Managed to grow.</h2><p>Live fleet and confirmed financial activity.</p></div><div className="strip-bike"><Bike size={72}/></div><div className="strip-stat"><span>STANDARD RENTAL</span><b>{cash(settings?.weeklyRentalRate ?? DEFAULT_WEEKLY_RENTAL)}<small> / week</small></b><em>Per motorcycle</em></div></div><div className="metrics-grid"><Metric title="Motorcycles" value={String(rows.motorcycles.length)} note={`${rows.motorcycles.filter(r => r.status === "available").length} available`} icon={Bike}/><Metric title="Active rentals" value={String(rows.rentals.filter(r => r.status === "active").length)} note="Current agreements" icon={CalendarDays}/><Metric title="Riders" value={String(rows.riders.length)} note="Rider profiles" icon={Users}/><Metric title="Open maintenance" value={String(rows.maintenanceRecords.filter(r => r.status !== "completed").length)} note="Service records" icon={Wrench}/></div><div className="finance-grid"><Metric title="Confirmed income" value={cash(income)} note="Confirmed receipts only" icon={ArrowUpRight}/><Metric title="Confirmed expenses" value={cash(expenses)} note="Confirmed expense records" icon={ArrowDownRight}/><Metric title="Funding outstanding" value={cash(Math.max(0, fundingTotal - fundingPaid))} note={`${cash(scheduled)} due this month`} icon={CircleDollarSign}/><Metric title="Distributable profit" value={cash(profit.total)} note="After scheduled repayment and reserve" icon={Wallet}/></div><RecordTable rows={transactions.slice(0, 8)} columns={["reference", "description", "kind", "amount", "status", "createdAt"]} role={role} busy={busy} onRowClick={row => setSelectedRecord({ title: row.kind === "expense" ? "Expense details" : "Payment details", row, collection: "transactions" })} readOnly/></>}
@@ -763,6 +870,14 @@ export default function Workspace() {
       {tab === "Rentals" && role === "rider" && <section className="panel rider-rentals"><h2>Your rentals and agreements</h2>{rentalRows.length === 0 ? <p>No rentals yet.</p> : rentalRows.map(rental => <article className="rental-agreement-card" key={rental.id}><div><h3>{text(rental.motorcycleLabel)}</h3><p>{text(rental.startDate)}{rental.endDate ? ` to ${text(rental.endDate)}` : ""} · {cash(rental.weeklyRate)} per week</p><span className="rental-state">{labelMap[String(rental.status)] ?? text(rental.status)}{rental.agreementStatus ? ` · Agreement ${labelMap[String(rental.agreementStatus)] ?? text(rental.agreementStatus)}` : ""}</span></div>{typeof rental.agreementText === "string" && <button className="primary-button" onClick={() => { setAgreementToReview(rental); setSignatureName(profileName ?? ""); }}>{rental.agreementStatus === "pending" ? "Review and accept" : "View agreement"}</button>}</article>)}</section>}
     </div></main>
   </div>;
+}
+
+function CollectionAppointmentForm({ initial, busy, onCancel, onSubmit }: { initial: Row; busy: boolean; onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  return <form className="data-form" onSubmit={onSubmit}><p>The rider will receive an email with the collection time, location, and notes.</p><div className="form-grid"><label>Collection date and time<input type="datetime-local" name="collectionAppointmentAt" required defaultValue={datetimeLocal(initial.collectionAppointmentAt)}/></label><label>Collection location<input name="collectionLocation" required maxLength={240} defaultValue={text(initial.collectionLocation)}/></label><label className="wide-field">Instructions for the rider<textarea name="collectionInstructions" rows={3} maxLength={1000} defaultValue={text(initial.collectionInstructions)}/></label></div><div className="form-actions"><ProgressButton busy={busy} label="Save appointment and notify rider"/><button type="button" className="secondary-button" disabled={busy} onClick={onCancel}>Cancel</button></div></form>;
+}
+
+function WeeklyInspectionForm({ busy, weekEnding, onSubmit }: { busy: boolean; weekEnding: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  return <form className="data-form weekly-inspection-form" onSubmit={onSubmit}><div className="form-grid"><label>Odometer reading (km)<input type="number" name="odometerKm" min="0" max="9999999" step="1" required inputMode="numeric"/></label><label className="wide-field">Motorcycle inspection photos<input type="file" name="inspectionPhotos" accept="image/jpeg,image/png" capture="environment" multiple required/><small>Use the camera to capture 2–6 clear JPG or PNG photos. Due Sunday {dateText(weekEnding)} at 18:00.</small></label></div><div className="form-actions"><ProgressButton busy={busy} label="Submit weekly check-in"/></div></form>;
 }
 
 function FieldInput({ field, value }: { field: Field; value?: string }) {

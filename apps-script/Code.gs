@@ -2,7 +2,7 @@
  * Updaze Mobility private Drive upload and email notification endpoint.
  * Deploy as a web app that executes as the managed Workspace account.
  */
-const UPLOAD_TYPES = new Set(['identity', 'passport', 'licence', 'address', 'kinIdentity', 'kinAddress', 'registration', 'insurance', 'proof_of_ownership', 'purchase_invoice', 'roadworthy', 'other', 'other_vehicle', 'company_registration', 'tax_clearance', 'vat_certificate', 'lease', 'policy', 'board_minutes', 'other_company']);
+const UPLOAD_TYPES = new Set(['identity', 'passport', 'licence', 'address', 'kinIdentity', 'kinAddress', 'registration', 'insurance', 'proof_of_ownership', 'purchase_invoice', 'roadworthy', 'inspection', 'other', 'other_vehicle', 'company_registration', 'tax_clearance', 'vat_certificate', 'lease', 'policy', 'board_minutes', 'other_company']);
 const MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -20,6 +20,7 @@ function doPost(event) {
     const token = String(params.idToken || '');
     const ownerUid = String(params.ownerUid || '');
     const ownerType = String(params.ownerType || 'rider');
+    const rentalId = String(params.rentalId || '');
     const documentType = String(params.documentType || '');
     const mimeType = String(params.mimeType || '');
     const base64 = String(params.fileBase64 || '');
@@ -30,7 +31,7 @@ function doPost(event) {
     console.log(`Drive upload ${requestId}: validating Firebase token.`);
     const actor = verifyFirebaseToken(token);
     console.log(`Drive upload ${requestId}: checking profile access.`);
-    authorizeUpload(actor.uid, ownerUid, ownerType);
+    authorizeUpload(actor.uid, ownerUid, ownerType, rentalId);
     enforceRateLimit(actor.uid);
 
     const bytes = Utilities.base64Decode(base64);
@@ -40,10 +41,11 @@ function doPost(event) {
     const blob = Utilities.newBlob(bytes, mimeType, safeName);
     const rootId = getRequiredProperty('DRIVE_FOLDER_ID');
     const root = DriveApp.getFolderById(rootId);
-    const folderName = ownerType === 'motorcycle' ? `bike-${ownerUid}` : ownerType === 'company' ? 'company' : ownerUid;
+    const folderName = ['motorcycle', 'inspection'].includes(ownerType) ? `bike-${ownerUid}` : ownerType === 'company' ? 'company' : ownerUid;
     const folders = root.getFoldersByName(folderName);
-    const applicantFolder = folders.hasNext() ? folders.next() : root.createFolder(folderName);
-    const file = applicantFolder.createFile(blob);
+    const ownerFolder = folders.hasNext() ? folders.next() : root.createFolder(folderName);
+    const destination = ownerType === 'inspection' ? getOrCreateFolder(ownerFolder, 'weekly-inspections') : ownerFolder;
+    const file = destination.createFile(blob);
     console.log(`Drive upload ${requestId}: file created.`);
     file.setDescription(`Updaze Mobility ${ownerType} document: ${documentType}`);
 
@@ -94,6 +96,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
   let recipients;
   let subject;
   let body;
+  let cacheVersion = '';
 
   if (eventType === 'application_submitted') {
     if (actorRole !== 'rider' || entityId !== actorUid) throw new Error('You cannot send this application notification.');
@@ -106,7 +109,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
       { to: riderEmail, subject: 'We received your Updaze Mobility application', body: `Hi ${riderName},\n\nWe have received your rider application and documents. Our team will review them and contact you with an update.\n\nRegards,\nUpdaze Mobility Team` },
       { to: partnerEmail, subject: 'New rider application submitted', body: `${riderName} (${riderEmail}) submitted a rider application.\n\nReview applications in the Updaze Mobility portal: ${appUrl}` },
     ];
-  } else if (eventType.startsWith('rental_agreement_')) {
+  } else if (eventType.startsWith('rental_agreement_') || eventType === 'rental_collection_scheduled') {
     const rental = readFirestoreDocument('rentals', entityId);
     if (!rental) throw new Error('Rental agreement not found.');
     const riderUid = fieldString(rental, 'riderUid');
@@ -118,8 +121,20 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
     const riderEmail = fieldString(rider, 'email');
     if (!riderEmail) throw new Error('Rider email is missing.');
 
-    if (eventType === 'rental_agreement_created') {
-      if (actorRole !== 'partner_admin') throw new Error('Only a partner administrator can send a new agreement notification.');
+    if (eventType === 'rental_collection_scheduled') {
+      if (!['partner_admin', 'super_admin'].includes(actorRole)) throw new Error('Only an administrator can schedule a collection appointment.');
+      if (fieldString(rental, 'status') !== 'active' || fieldString(rental, 'agreementStatus') !== 'accepted') throw new Error('The rider must accept the rental agreement first.');
+      const appointmentAt = fieldTimestamp(rental, 'collectionAppointmentAt');
+      const location = fieldString(rental, 'collectionLocation');
+      if (!appointmentAt || !location) throw new Error('Collection appointment details are incomplete.');
+      const changedAt = fieldTimestamp(rental, 'collectionAppointmentUpdatedAt');
+      cacheVersion = changedAt ? `:${changedAt.getTime()}` : '';
+      const when = Utilities.formatDate(appointmentAt, 'Africa/Johannesburg', 'EEEE, d MMMM yyyy') + ' at ' + Utilities.formatDate(appointmentAt, 'Africa/Johannesburg', 'HH:mm');
+      const instructions = fieldString(rental, 'collectionInstructions');
+      const body = `Hi ${riderName},\n\nYour motorcycle collection appointment has been scheduled.\n\nAgreement: ${reference}\nMotorcycle: ${fieldString(rental, 'motorcycleLabelSnapshot') || 'Your assigned motorcycle'}\nDate and time: ${when} (South Africa time)\nCollection location: ${location}${instructions ? `\nNotes: ${instructions}` : ''}\n\nView your rental details in the rider portal:\n${appUrl}\n\nRegards,\nUpdaze Mobility Team`;
+      recipients = [{ to: riderEmail, subject: `Motorcycle collection appointment · ${reference}`, body }];
+    } else if (eventType === 'rental_agreement_created') {
+      if (!['partner_admin', 'super_admin'].includes(actorRole)) throw new Error('Only an administrator can send a new agreement notification.');
       if (fieldString(rental, 'status') !== 'pending_acceptance' || fieldString(rental, 'agreementStatus') !== 'pending') throw new Error('This agreement is not awaiting rider acceptance.');
       recipients = [{ to: riderEmail, subject: `Rental agreement ${reference} is ready`, body: `Hi ${riderName},\n\nYour Updaze Mobility rental agreement ${reference} is ready for review. Sign in to the rider portal to read and accept or decline it:\n${appUrl}\n\nThe rental will become active after you accept the agreement in the portal.\n\nRegards,\nUpdaze Mobility Team` }];
     } else {
@@ -137,7 +152,7 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
     throw new Error('Unsupported notification event.');
   }
 
-  const cacheKey = `mail:${eventType}:${entityId}`;
+  const cacheKey = `mail:${eventType}:${entityId}${cacheVersion}`;
   if (cache.get(cacheKey)) return { alreadySent: true };
   recipients.forEach(message => GmailApp.sendEmail(message.to, message.subject, message.body, {
     from: sender,
@@ -147,6 +162,11 @@ function sendAuthorizedNotification(actorUid, eventType, entityId) {
   }));
   cache.put(cacheKey, new Date().toISOString(), 21600);
   return { sent: true };
+}
+
+function fieldTimestamp(fields, name) {
+  const value = fields && fields[name] && fields[name].timestampValue;
+  return value ? new Date(value) : null;
 }
 
 function brandedEmailHtml(plainBody, appUrl) {
@@ -176,7 +196,7 @@ function fieldString(fields, name) {
   return value && typeof value.stringValue === 'string' ? value.stringValue : '';
 }
 
-function authorizeUpload(actorUid, ownerUid, ownerType) {
+function authorizeUpload(actorUid, ownerUid, ownerType, rentalId) {
   const actor = readFirestoreDocument('profiles', actorUid);
   if (!actor) throw new Error('A rider profile is required before uploading.');
   const role = actor.role && actor.role.stringValue;
@@ -191,11 +211,22 @@ function authorizeUpload(actorUid, ownerUid, ownerType) {
     if (!readFirestoreDocument('motorcycles', ownerUid)) throw new Error('Motorcycle record not found.');
     return;
   }
+  if (ownerType === 'inspection') {
+    if (role !== 'rider' || !/^[A-Za-z0-9_-]{1,128}$/.test(rentalId)) throw new Error('Only the assigned rider can upload inspection photos.');
+    const rental = readFirestoreDocument('rentals', rentalId);
+    if (!rental || fieldString(rental, 'riderUid') !== actorUid || fieldString(rental, 'motorcycleId') !== ownerUid || fieldString(rental, 'status') !== 'active' || fieldString(rental, 'agreementStatus') !== 'accepted') throw new Error('This motorcycle is not assigned to your active rental.');
+    return;
+  }
   if (ownerType !== 'rider') throw new Error('Invalid document owner type.');
   if (role === 'rider' && actorUid === ownerUid) return;
   if (role !== 'partner_admin') throw new Error('You are not allowed to upload this document.');
   const rider = readFirestoreDocument('riders', ownerUid);
   if (!rider) throw new Error('Rider profile not found.');
+}
+
+function getOrCreateFolder(parent, name) {
+  const existing = parent.getFoldersByName(name);
+  return existing.hasNext() ? existing.next() : parent.createFolder(name);
 }
 
 function readFirestoreDocument(collection, id) {
@@ -230,6 +261,101 @@ function authorizeGmailAliasAccess() {
   const aliases = GmailApp.getAliases().map(address => address.toLowerCase());
   if (!aliases.includes(sender)) throw new Error(`Configure and verify ${sender} under Gmail Settings > Accounts > Send mail as.`);
   console.log(`Gmail alias access authorized for ${sender}.`);
+}
+
+/** Run once from the editor to install the recurring Sunday reminder jobs. */
+function installSundayMileageTriggers() {
+  const managedHandlers = new Set(['runSundayMileageReminder', 'runSundayMileageMissedAlerts']);
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (managedHandlers.has(trigger.getHandlerFunction())) ScriptApp.deleteTrigger(trigger);
+  });
+  ScriptApp.newTrigger('runSundayMileageReminder').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(9).inTimezone('Africa/Johannesburg').create();
+  ScriptApp.newTrigger('runSundayMileageMissedAlerts').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(19).inTimezone('Africa/Johannesburg').create();
+  console.log('Sunday motorcycle mileage reminder (09:00) and missed deadline (19:00) triggers installed for Africa/Johannesburg.');
+}
+
+function runSundayMileageReminder() {
+  const now = new Date();
+  if (Utilities.formatDate(now, 'Africa/Johannesburg', 'u') !== '7') return;
+  const weekEnding = Utilities.formatDate(now, 'Africa/Johannesburg', 'yyyy-MM-dd');
+  const appUrl = appBaseUrl();
+  const rentals = listFirestoreCollection('rentals').filter(rental => fieldString(rental.fields, 'status') === 'active' && fieldString(rental.fields, 'agreementStatus') === 'accepted');
+  rentals.forEach(rental => {
+    const rentalId = rental.id;
+    const riderUid = fieldString(rental.fields, 'riderUid');
+    const rider = readFirestoreDocument('riders', fieldString(rental.fields, 'riderId'));
+    const riderEmail = rider && fieldString(rider, 'email');
+    if (!riderEmail || !riderUid || readFirestoreDocument('weeklyInspections', `${rentalId}_${weekEnding}`)) return;
+    const cache = CacheService.getScriptCache();
+    const cacheKey = `mileage:reminder:${rentalId}:${weekEnding}`;
+    if (cache.get(cacheKey)) return;
+    const motorcycle = readFirestoreDocument('motorcycles', fieldString(rental.fields, 'motorcycleId'));
+    const bikeLabel = motorcycleLabelFromFields(motorcycle);
+    const body = `Hi ${fieldString(rider, 'fullName') || 'Rider'},\n\nPlease submit this week's motorcycle odometer reading and inspection photos before Sunday at 18:00 South Africa time.\n\nMotorcycle: ${bikeLabel}\nDeadline: Sunday, ${weekEnding}, 18:00\n\nOpen the rider portal, select your motorcycle, and enter the odometer reading with current inspection photos:\n${appUrl}\n\nRegards,\nUpdaze Mobility Team`;
+    sendSystemEmail(riderEmail, `Sunday motorcycle check-in due · ${weekEnding}`, body, appUrl);
+    cache.put(cacheKey, 'sent', 21600);
+  });
+}
+
+function runSundayMileageMissedAlerts() {
+  const now = new Date();
+  if (Utilities.formatDate(now, 'Africa/Johannesburg', 'u') !== '7' || Utilities.formatDate(now, 'Africa/Johannesburg', 'HHmm') < '1800') return;
+  const weekEnding = Utilities.formatDate(now, 'Africa/Johannesburg', 'yyyy-MM-dd');
+  const appUrl = appBaseUrl();
+  const partnerEmail = getRequiredProperty('NOTIFICATION_EMAIL');
+  const rentals = listFirestoreCollection('rentals').filter(rental => fieldString(rental.fields, 'status') === 'active' && fieldString(rental.fields, 'agreementStatus') === 'accepted');
+  rentals.forEach(rental => {
+    const rentalId = rental.id;
+    const riderUid = fieldString(rental.fields, 'riderUid');
+    const inspectionId = `${rentalId}_${weekEnding}`;
+    if (!riderUid || readFirestoreDocument('weeklyInspections', inspectionId)) return;
+    const cache = CacheService.getScriptCache();
+    const cacheKey = `mileage:missed:${rentalId}:${weekEnding}`;
+    if (cache.get(cacheKey)) return;
+    const rider = readFirestoreDocument('riders', fieldString(rental.fields, 'riderId'));
+    const riderEmail = rider && fieldString(rider, 'email');
+    if (!riderEmail) return;
+    const motorcycle = readFirestoreDocument('motorcycles', fieldString(rental.fields, 'motorcycleId'));
+    const bikeLabel = motorcycleLabelFromFields(motorcycle);
+    const riderName = fieldString(rider, 'fullName') || 'Rider';
+    const body = `The weekly motorcycle check-in for ${bikeLabel} was not received by Sunday at 18:00 South Africa time (${weekEnding}).\n\nRider: ${riderName}\nRental reference: ${fieldString(rental.fields, 'agreementReference') || rentalId}\n\nReview the rider portal and follow up:\n${appUrl}`;
+    sendSystemEmail(riderEmail, `Missed motorcycle check-in · ${weekEnding}`, `Hi ${riderName},\n\n${body}\n\nPlease contact Updaze Mobility if you had a problem submitting the odometer reading or inspection photos.`, appUrl);
+    sendSystemEmail(partnerEmail, `Rider missed motorcycle check-in · ${weekEnding}`, body, appUrl);
+    cache.put(cacheKey, 'sent', 21600);
+  });
+}
+
+function sendSystemEmail(to, subject, body, appUrl) {
+  const sender = getRequiredProperty('SENDER_EMAIL').toLowerCase();
+  const aliases = GmailApp.getAliases().map(address => address.toLowerCase());
+  if (!aliases.includes(sender)) throw new Error(`Configure and verify ${sender} as a Gmail send-as alias.`);
+  GmailApp.sendEmail(to, subject, body, { from: sender, name: 'Updaze Mobility Team', replyTo: 'info@updaze.co.za', htmlBody: brandedEmailHtml(body, appUrl) });
+}
+
+function appBaseUrl() {
+  return (PropertiesService.getScriptProperties().getProperty('APP_BASE_URL') || 'https://fleet.updaze.co.za').replace(/\/$/, '');
+}
+
+function listFirestoreCollection(collectionName) {
+  const projectId = getRequiredProperty('FIREBASE_PROJECT_ID');
+  const documents = [];
+  let pageToken = '';
+  do {
+    const tokenPart = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${collectionName}?pageSize=1000${tokenPart}`;
+    const result = UrlFetchApp.fetch(url, { headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` }, muteHttpExceptions: true });
+    if (result.getResponseCode() !== 200) throw new Error(`Could not read ${collectionName} for Sunday inspection notifications (HTTP ${result.getResponseCode()}).`);
+    const payload = JSON.parse(result.getContentText());
+    (payload.documents || []).forEach(document => documents.push({ id: document.name.split('/').pop(), fields: document.fields || {} }));
+    pageToken = payload.nextPageToken || '';
+  } while (pageToken);
+  return documents;
+}
+
+function motorcycleLabelFromFields(fields) {
+  if (!fields) return 'Assigned motorcycle';
+  const registration = fieldString(fields, 'registrationNumber') || fieldString(fields, 'fleetCode');
+  return [registration, fieldString(fields, 'make'), fieldString(fields, 'model')].filter(Boolean).join(' · ') || 'Assigned motorcycle';
 }
 
 function response(data, messageType) {

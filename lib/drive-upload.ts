@@ -11,7 +11,7 @@ function encodeBase64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
-export async function uploadPrivateDriveFile({ endpoint, token, ownerUid, ownerType = "rider", documentType, file }: { endpoint: string; token: string; ownerUid: string; ownerType?: "rider" | "motorcycle" | "company"; documentType: string; file: File }): Promise<DriveUploadResult> {
+export async function uploadPrivateDriveFile({ endpoint, token, ownerUid, ownerType = "rider", rentalId, documentType, file }: { endpoint: string; token: string; ownerUid: string; ownerType?: "rider" | "motorcycle" | "company" | "inspection"; rentalId?: string; documentType: string; file: File }): Promise<DriveUploadResult> {
   const requestId = crypto.randomUUID();
   const bytes = new Uint8Array(await file.arrayBuffer());
   const fileBase64 = encodeBase64(bytes);
@@ -26,7 +26,7 @@ export async function uploadPrivateDriveFile({ endpoint, token, ownerUid, ownerT
     form.action = endpoint;
     form.target = target;
     form.hidden = true;
-    const values: Record<string, string> = { requestId, idToken: token, ownerUid, ownerType, documentType, mimeType: file.type, fileBase64 };
+    const values: Record<string, string> = { requestId, idToken: token, ownerUid, ownerType, rentalId: rentalId ?? "", documentType, mimeType: file.type, fileBase64 };
     Object.entries(values).forEach(([name, value]) => {
       const input = document.createElement("input");
       input.type = "hidden";
